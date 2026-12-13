@@ -102,6 +102,78 @@ def _normalise_rule_terms(values) -> list[str]:
     return result
 
 
+_GENERIC_ROLE_SUFFIXES = (
+    '开发工程师',
+    '研发工程师',
+    '软件工程师',
+    '工程师',
+    '开发',
+    '研发',
+)
+
+_GENERIC_STEM_ONLY_TERMS = {
+    '软件',
+    '应用',
+    '系统',
+    '平台',
+    '技术',
+    '高级',
+    '资深',
+    '初级',
+    '中级',
+}
+
+
+def _compact_text(value: str) -> str:
+    return re.sub(r'\s+', '', str(value or '')).casefold()
+
+
+def _token_matches_title(token: str, title_folded: str, title_compact: str) -> bool:
+    tok = str(token or '').casefold().strip()
+    if not tok:
+        return False
+    if tok.isascii() and tok.isalnum() and len(tok) <= 4:
+        if tok == 'ai':
+            pattern = r'(?<![a-z0-9])(?:ai|aigc)(?![a-z0-9])'
+        else:
+            pattern = rf'(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])'
+        return re.search(pattern, title_folded) is not None
+    return _compact_text(tok) in title_compact
+
+
+def _term_matches_title(
+    term: str,
+    title_folded: str,
+    title_compact: str,
+    *,
+    allow_role_stem: bool = False,
+) -> bool:
+    cleaned = str(term or '').strip()
+    if not cleaned:
+        return False
+
+    candidates = [cleaned]
+    if allow_role_stem:
+        for suffix in _GENERIC_ROLE_SUFFIXES:
+            if cleaned.endswith(suffix):
+                stem = cleaned[:-len(suffix)].strip()
+                stem_compact = _compact_text(stem)
+                if len(stem_compact) >= 2 and stem_compact not in _GENERIC_STEM_ONLY_TERMS:
+                    candidates.append(stem)
+                break
+
+    for candidate in candidates:
+        parts = [part for part in re.split(r'\s+', candidate) if part]
+        if not parts:
+            continue
+        if len(parts) == 1 and not (parts[0].isascii() and parts[0].isalnum() and len(parts[0]) <= 4):
+            if _compact_text(parts[0]) in title_compact:
+                return True
+        elif all(_token_matches_title(part, title_folded, title_compact) for part in parts):
+            return True
+    return False
+
+
 def admission_decision(
     raw: dict,
     relevance_keywords: list | None = None,
@@ -111,12 +183,17 @@ def admission_decision(
     """Apply the shared, title-based job-library admission policy."""
     title = str((raw or {}).get('title') or '').strip()
     title_folded = title.casefold()
+    title_compact = _compact_text(title)
     blacklist = _normalise_rule_terms(blacklist_keywords)
-    target = _normalise_rule_terms(relevance_keywords)
-    if not target:
-        target = _normalise_rule_terms(target_keywords)
+    explicit_target = _normalise_rule_terms(relevance_keywords)
+    using_fallback_keywords = not explicit_target
+    target = explicit_target if explicit_target else _normalise_rule_terms(target_keywords)
 
-    matched_blacklist = [term for term in blacklist if term.casefold() in title_folded]
+    matched_blacklist = [
+        term
+        for term in blacklist
+        if _term_matches_title(term, title_folded, title_compact, allow_role_stem=False)
+    ]
     if matched_blacklist:
         return {
             'accepted': False,
@@ -141,7 +218,16 @@ def admission_decision(
             'reasonCode': 'no_target_rules',
             'reason': '未配置目标岗位词，保留岗位',
         }
-    matched_target = [term for term in target if term.casefold() in title_folded]
+    matched_target = [
+        term
+        for term in target
+        if _term_matches_title(
+            term,
+            title_folded,
+            title_compact,
+            allow_role_stem=using_fallback_keywords,
+        )
+    ]
     if matched_target:
         return {
             'accepted': True,

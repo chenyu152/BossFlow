@@ -30,6 +30,24 @@ class FilterAndScoringV2Test(unittest.TestCase):
         self.assertTrue(admission_decision(self.raw("数据分析师"), target_keywords=["数据"])['accepted'])
         self.assertFalse(admission_decision(self.raw("财务会计"), target_keywords=["数据"])['accepted'])
 
+    def test_spaced_and_compound_keywords_match_real_boss_titles_without_false_positives(self):
+        # Spaced keywords match spaceless and intervening-word BOSS titles
+        self.assertTrue(admission_decision(self.raw("海外AI产品经理"), target_keywords=["AI 产品经理"])["accepted"])
+        self.assertTrue(admission_decision(self.raw("AI Agent产品经理"), target_keywords=["AI 产品经理"])["accepted"])
+        self.assertTrue(admission_decision(self.raw("AIGC产品经理"), target_keywords=["AI 产品经理"])["accepted"])
+        self.assertFalse(admission_decision(self.raw("Email产品经理"), target_keywords=["AI 产品经理"])["accepted"])
+        self.assertFalse(admission_decision(self.raw("传统电商产品经理"), target_keywords=["AI 产品经理"])["accepted"])
+
+        # Fallback collection keywords allow interchangeable engineering suffixes on core stems
+        self.assertTrue(admission_decision(self.raw("AI Agent工程师"), target_keywords=["Agent 开发"])["accepted"])
+        self.assertTrue(admission_decision(self.raw("Agent研发工程师"), target_keywords=["Agent 开发"])["accepted"])
+        self.assertFalse(admission_decision(self.raw("Java开发工程师"), target_keywords=["Agent 开发"])["accepted"])
+
+        # Short ASCII tokens enforce boundaries (e.g. Java vs JavaScript, BI vs Mobile)
+        self.assertTrue(admission_decision(self.raw("高级Java工程师"), target_keywords=["Java 开发工程师"])["accepted"])
+        self.assertFalse(admission_decision(self.raw("JavaScript前端工程师"), target_keywords=["Java 开发工程师"])["accepted"])
+        self.assertFalse(admission_decision(self.raw("Mobile客户端工程师"), target_keywords=["BI 工程师"])["accepted"])
+
     def test_blacklist_has_priority(self):
         decision = admission_decision(self.raw("AI Agent 外包工程师"), relevance_keywords=["Agent"], blacklist_keywords=["外包"])
         self.assertFalse(decision["accepted"])

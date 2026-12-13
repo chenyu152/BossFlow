@@ -34,10 +34,12 @@ function Section({ title, desc, children, className = '' }: { title: string; des
   );
 }
 
-function KeywordEditor({ title, note, values, draft, setDraft, onAdd, onRemove }: {
+function KeywordEditor({ title, note, values, inheritedValues = [], inheritedLabel, draft, setDraft, onAdd, onRemove }: {
   title: string;
   note: string;
   values: string[];
+  inheritedValues?: string[];
+  inheritedLabel?: string;
   draft: string;
   setDraft: (value: string) => void;
   onAdd: () => void;
@@ -52,14 +54,24 @@ function KeywordEditor({ title, note, values, draft, setDraft, onAdd, onRemove }
         </div>
         <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]">{values.length}</span>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         {values.map((value) => (
           <span key={value} className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs text-blue-700 dark:border-indigo-900/60 dark:bg-indigo-950/30 dark:text-indigo-200">
             {value}
             <button type="button" aria-label={`删除 ${value}`} onClick={() => onRemove(value)} className="text-blue-500 hover:text-blue-800 dark:text-indigo-400 dark:hover:text-white"><X size={12} /></button>
           </span>
         ))}
-        {!values.length && <span className="text-xs text-[var(--text-muted)]">—</span>}
+        {!values.length && inheritedValues.length > 0 && (
+          <>
+            {inheritedLabel && <span className="text-xs text-[var(--text-muted)]">{inheritedLabel}</span>}
+            {inheritedValues.map((value) => (
+              <span key={`inherited-${value}`} className="inline-flex items-center rounded-full border border-dashed border-[var(--border-input)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
+                {value}
+              </span>
+            ))}
+          </>
+        )}
+        {!values.length && !inheritedValues.length && <span className="text-xs text-[var(--text-muted)]">—</span>}
       </div>
       <div className="mt-3 flex gap-2">
         <input
@@ -90,11 +102,13 @@ export function Rules({
   onAutoStartGuideHandled?: () => void;
   onGuideComplete?: () => void;
 }) {
-  const { t } = useAppTranslation();
+  const { t, i18n } = useAppTranslation();
+  const isZh = (i18n.resolvedLanguage || i18n.language).startsWith('zh');
   const [targetDraft, setTargetDraft] = useState('');
   const [blacklistDraft, setBlacklistDraft] = useState('');
   const [guideStep, setGuideStep] = useState<number | null>(null);
 
+  const collectionKeywords = useMemo(() => uniqueTerms(splitLines(config.keywordsText)), [config.keywordsText]);
   const targetKeywords = useMemo(() => uniqueTerms(splitLines(config.relevanceText)), [config.relevanceText]);
   const blacklistKeywords = useMemo(() => uniqueTerms(splitLines(config.blacklistText)), [config.blacklistText]);
   const guideSteps = useMemo<GuidedTourStep[]>(() => [
@@ -136,7 +150,17 @@ export function Rules({
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
           <div data-guide-target="matching-filter-rules" className="space-y-5">
-            <KeywordEditor title={t('rules.targetKeywords')} note={t('rules.targetKeywordsHint')} values={targetKeywords} draft={targetDraft} setDraft={setTargetDraft} onAdd={() => addTerm('relevanceText', targetDraft, setTargetDraft)} onRemove={(value) => updateTerms('relevanceText', targetKeywords.filter((item) => item.toLocaleLowerCase() !== value.toLocaleLowerCase()))} />
+            <KeywordEditor
+              title={t('rules.targetKeywords')}
+              note={t('rules.targetKeywordsHint')}
+              values={targetKeywords}
+              inheritedValues={collectionKeywords}
+              inheritedLabel={isZh ? '当前沿用采集词：' : 'Using collection keywords:'}
+              draft={targetDraft}
+              setDraft={setTargetDraft}
+              onAdd={() => addTerm('relevanceText', targetDraft, setTargetDraft)}
+              onRemove={(value) => updateTerms('relevanceText', targetKeywords.filter((item) => item.toLocaleLowerCase() !== value.toLocaleLowerCase()))}
+            />
             <KeywordEditor title={t('rules.excludeKeywords')} note={t('rules.excludeIfTitleMatches')} values={blacklistKeywords} draft={blacklistDraft} setDraft={setBlacklistDraft} onAdd={() => addTerm('blacklistText', blacklistDraft, setBlacklistDraft)} onRemove={(value) => updateTerms('blacklistText', blacklistKeywords.filter((item) => item.toLocaleLowerCase() !== value.toLocaleLowerCase()))} />
           </div>
           <Section title={t('rules.sortingTitle')} desc={t('rules.sortingDesc')}>

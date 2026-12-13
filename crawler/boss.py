@@ -333,13 +333,16 @@ def extract_jobs_from_api(json_data):
     return jobs
 
 
-def collect_api_responses(dp, timeout=5):
-    """收集监听到的 API 响应"""
+def collect_api_responses(dp, timeout=5, drain_timeout=0.25):
+    """收集监听到的 API 响应。收到首个响应后仅短暂排空队列，避免固定多等一轮完整超时。"""
     all_api_jobs = []
+    received_packet = False
     while True:
+        wait_timeout = drain_timeout if received_packet else timeout
         try:
-            r = dp.listen.wait(timeout=timeout)
+            r = dp.listen.wait(timeout=wait_timeout)
             if r and r.response and r.response.body:
+                received_packet = True
                 body = r.response.body
                 if isinstance(body, str):
                     body = json.loads(body)
@@ -575,25 +578,31 @@ class BossCrawler:
             target_keywords=target_keywords,
         )['accepted']
 
-    def _add_jobs(self, api_jobs, combo_seen_keys=None, remaining_limit=None):
+    @staticmethod
+    def _job_identity_key(job: dict) -> str:
+        encrypt_job_id = str(job.get('encrypt_job_id') or '').strip()
+        if encrypt_job_id:
+            return f'id:{encrypt_job_id}'
+        return f"text:{job.get('job_name', '')}_{job.get('company', '')}_{job.get('city', '')}"
+
+    def _add_jobs(self, api_jobs, combo_seen_keys=None, remaining_limit=None, combo_filtered_keys=None):
         """添加岗位，并返回本次搜索中新岗位与总岗位计数。"""
         combo_seen_keys = combo_seen_keys if combo_seen_keys is not None else set()
         new_count = existing_count = relevant_count = database_new_count = observed_count = 0
         for job in api_jobs:
             name = job.get('job_name', '')
             skills = job.get('skills', '')
+            key = self._job_identity_key(job)
+            if key in combo_seen_keys:
+                continue
+            if combo_filtered_keys is not None and key in combo_filtered_keys:
+                continue
             if not self.is_relevant_job(name, skills):
+                if combo_filtered_keys is not None:
+                    combo_filtered_keys.add(key)
                 self.skipped += 1
                 continue
             relevant_count += 1
-            encrypt_job_id = str(job.get('encrypt_job_id') or '').strip()
-            key = (
-                f'id:{encrypt_job_id}'
-                if encrypt_job_id
-                else f"text:{name}_{job.get('company', '')}_{job.get('city', '')}"
-            )
-            if key in combo_seen_keys:
-                continue
             if remaining_limit is not None and observed_count >= remaining_limit:
                 break
             combo_seen_keys.add(key)
@@ -627,12 +636,15 @@ class BossCrawler:
         database_new = 0
         observed_total = 0
         combo_seen_keys = set()
+        combo_filtered_keys = set()
         scroll_idx = 0
         consecutive_zero = 0
         max_scrolls = int(
             max_scrolls
             or max(self.scroll_max_scrolls, (max(1, int(max_jobs)) // 10) + 10)
         )
+        salary_part = f' [{salary_label}]' if salary_label else ''
+        city_part = f' @ {city_name}' if city_name else ''
 
         if not self._safe_listen_start('wapi/zpgeek/search/joblist.json'):
             return {'added': 0, 'newJobs': 0, 'totalJobs': 0, 'stopReason': 'listener_failed'}
@@ -652,10 +664,16 @@ class BossCrawler:
                 page_jobs,
                 combo_seen_keys,
                 remaining_limit=max(0, max_jobs - observed_total),
+                combo_filtered_keys=combo_filtered_keys,
             )
             keyword_new += sn
             database_new += db_new
             observed_total += observed
+            filter_note = f'，标题过滤 {len(combo_filtered_keys)}' if combo_filtered_keys else ''
+            logger.info(
+                f'    首屏{city_part}{salary_part}: 新岗位 {database_new}/{new_job_target}'
+                f'，总岗位 {observed_total}/{max_jobs}{filter_note}'
+            )
 
         while (
             not self._stopped
@@ -682,28 +700,31 @@ class BossCrawler:
             if random.random() < 0.15:
                 simulate_human(self.page)
 
+            prev_raw_seen = len(combo_seen_keys) + len(combo_filtered_keys)
             scroll_jobs = collect_api_responses(self.page, timeout=3)
             if scroll_jobs:
                 sn, _, _, db_new, observed = self._add_jobs(
                     scroll_jobs,
                     combo_seen_keys,
                     remaining_limit=max(0, max_jobs - observed_total),
+                    combo_filtered_keys=combo_filtered_keys,
                 )
                 keyword_new += sn
                 database_new += db_new
                 observed_total += observed
-                consecutive_zero = 0 if observed > 0 else consecutive_zero + 1
+                raw_new = (len(combo_seen_keys) + len(combo_filtered_keys)) - prev_raw_seen
+                consecutive_zero = 0 if raw_new > 0 else consecutive_zero + 1
             else:
                 consecutive_zero += 1
 
-            salary_part = f' [{salary_label}]' if salary_label else ''
+            filter_note = f'标题过滤 {len(combo_filtered_keys)}，' if combo_filtered_keys else ''
             logger.info(
-                f'    滚动#{scroll_idx}{salary_part}: 新岗位 {database_new}/{new_job_target}'
-                f'，总岗位 {observed_total}/{max_jobs} (连续空{consecutive_zero})'
+                f'    滚动#{scroll_idx}{city_part}{salary_part}: 新岗位 {database_new}/{new_job_target}'
+                f'，总岗位 {observed_total}/{max_jobs} ({filter_note}连续空{consecutive_zero})'
             )
 
             if consecutive_zero >= 5:
-                logger.info(f'    连续{consecutive_zero}次滚动无新增，已无更多内容')
+                logger.info(f'    连续{consecutive_zero}次滚动接口无新岗位返回，已到底部')
                 break
 
         self._safe_listen_stop()

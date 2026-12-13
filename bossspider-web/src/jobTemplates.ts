@@ -57,7 +57,9 @@ export function buildTemplateSeed(template: JobDirectionTemplate | undefined, na
     keywordsText: keywords.join('\n'),
     citiesText,
     catRulesText: template ? JSON.stringify({ [template.categoryName]: keywords }, null, 2) : '{}',
-    relevanceText: scoringKeywords.length > 0 ? scoringKeywords.join('\n') : keywords.join('\n'),
+    // Leave explicit title filter terms empty on creation so admission
+    // automatically follows collection keywords until the user customises rules.
+    relevanceText: '',
     blacklistText: '',
     scoringKeywords,
   };

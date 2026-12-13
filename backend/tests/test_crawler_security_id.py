@@ -10,7 +10,7 @@ from crawler.db import (
     touch_existing_jobs,
     upsert_jobs,
 )
-from crawler.boss import BossCrawler
+from crawler.boss import BossCrawler, collect_api_responses
 from crawler.pipeline import process_one
 
 
@@ -154,6 +154,65 @@ class CrawlerSecurityIdTest(unittest.TestCase):
         self.assertEqual(observed, 2)
         self.assertEqual(database_new, 1)
         self.assertEqual(crawler.seen_existing_job_ids, {7})
+
+    def test_collect_api_responses_uses_short_drain_timeout_after_first_packet(self):
+        timeouts = []
+        packet = SimpleNamespace(
+            response=SimpleNamespace(
+                body={"zpData": {"jobList": [{"jobName": "AI产品经理", "brandName": "A", "encryptJobId": "j1"}]}}
+            )
+        )
+
+        def fake_wait(timeout=5):
+            timeouts.append(timeout)
+            return packet if len(timeouts) == 1 else None
+
+        fake_page = SimpleNamespace(listen=SimpleNamespace(wait=fake_wait))
+        jobs = collect_api_responses(fake_page, timeout=8, drain_timeout=0.25)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(timeouts, [8, 0.25])
+
+    def test_scroll_does_not_treat_title_filtered_batches_as_empty_api_end(self):
+        from unittest.mock import patch
+
+        crawler = BossCrawler(profile_dir=Path("unused-profile"), scroll_max_scrolls=8)
+        crawler.is_relevant_job = lambda name, *_args: "Agent" in name
+        crawler._safe_listen_start = lambda *_args: True
+        crawler._safe_listen_stop = lambda *_args: None
+        crawler.page = SimpleNamespace(
+            get=lambda *_args: None,
+            scroll=SimpleNamespace(down=lambda *_args: None, to_bottom=lambda *_args: None),
+            run_js=lambda *_args: None,
+        )
+
+        # Initial load + 5 filtered scrolls + 6th scroll with a matching job
+        batches = [
+            [{"job_name": "普通产品经理0", "company": "C0", "city": "广州", "encrypt_job_id": "e0"}],
+            [{"job_name": "普通产品经理1", "company": "C1", "city": "广州", "encrypt_job_id": "e1"}],
+            [{"job_name": "普通产品经理2", "company": "C2", "city": "广州", "encrypt_job_id": "e2"}],
+            [{"job_name": "普通产品经理3", "company": "C3", "city": "广州", "encrypt_job_id": "e3"}],
+            [{"job_name": "普通产品经理4", "company": "C4", "city": "广州", "encrypt_job_id": "e4"}],
+            [{"job_name": "普通产品经理5", "company": "C5", "city": "广州", "encrypt_job_id": "e5"}],
+            [{"job_name": "AI Agent产品经理", "company": "C6", "city": "广州", "encrypt_job_id": "e6"}],
+        ]
+
+        with (
+            patch("crawler.boss.collect_api_responses", side_effect=batches),
+            patch("crawler.boss.random_delay", lambda *_args, **_kwargs: None),
+            patch("crawler.boss.simulate_human", lambda *_args, **_kwargs: None),
+            patch("crawler.boss.time.sleep", lambda *_args: None),
+        ):
+            result = crawler.scrape_keyword_scroll(
+                "AI 产品经理",
+                "101280100",
+                "广州",
+                new_job_target=1,
+                max_jobs=100,
+            )
+
+        self.assertEqual(result["newJobs"], 1)
+        self.assertEqual(result["stopReason"], "new_job_target")
+        self.assertEqual(crawler.skipped, 6)
 
 
 if __name__ == "__main__":
