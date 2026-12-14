@@ -41,7 +41,7 @@ from backend.schemas.jobs import JobCreateRequest, JobLiveStatusUpdateRequest
 from backend.schemas.pipeline import AddJobsToPipelineRequest, EvaluatePipelineItemRequest, LlmEvaluatePipelineItemRequest, PipelineDeleteRequest, PipelineStatusRequest, ScoreJobsRequest, ScorePipelineRequest
 from backend.schemas.project import ProjectCreateRequest
 from backend.schemas.resume import ResumeDraftRequest, ResumeDraftSaveRequest, ResumeSuggestionRequest
-from backend.schemas.system_settings import LlmProfileCreate, LlmSettingsUpdate
+from backend.schemas.system_settings import LlmProfileCreate, LlmRoleAssignmentUpdate, LlmSettingsUpdate
 from backend.mcp_security import DesktopRuntimeTokenMiddleware, McpSecurityMiddleware
 from backend.mcp_server import create_bossflow_mcp
 from backend.services.automation_service import AutomationService
@@ -112,6 +112,7 @@ from backend.services.system_settings_service import (
     llm_settings_status,
     reveal_llm_api_key,
     save_llm_settings,
+    set_llm_role_profiles,
     test_llm_connection,
 )
 from backend.services.workspace_service import project_from_source_key, project_workspace
@@ -234,6 +235,17 @@ def switch_llm_profile(profile_id: str):
         raise HTTPException(status_code=404, detail=str(error)) from error
 
 
+@app.put("/api/system/llm-settings/roles")
+def update_llm_role_assignments(payload: LlmRoleAssignmentUpdate):
+    try:
+        return set_llm_role_profiles(
+            active_profile_id=payload.activeProfileId,
+            extraction_profile_id=payload.extractionProfileId,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
 @app.delete("/api/system/llm-settings/profiles/{profile_id}")
 def remove_llm_profile(profile_id: str):
     try:
@@ -330,10 +342,10 @@ def update_cv_document(payload: CvSaveRequest):
 
 
 @app.get("/api/cv/capability-import-preview")
-def get_cv_capability_import_preview(project: Optional[str] = None):
+def get_cv_capability_import_preview(project: Optional[str] = None, useLlm: bool = True):
     with project_workspace(_workspace_project(project)):
         document = read_cv_document()
-        return preview_resume_capability_import(document.get("content", ""))
+        return preview_resume_capability_import(document.get("content", ""), use_llm=useLlm)
 
 
 @app.post("/api/cv/capability-import")

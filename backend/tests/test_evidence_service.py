@@ -278,6 +278,80 @@ class EvidenceServiceTest(unittest.TestCase):
 
         self.assertEqual(raised.exception.status_code, 409)
 
+    def test_cross_industry_llm_resume_import_verifies_lines_and_caches_for_apply(self):
+        content = """# 个人简历
+
+## 求职意向
+- 期望城市：上海
+
+## 工作经历
+- 主导跨境并购合同合规审查与数据出境安全评估
+- 负责游戏商业化变现数值模型设计
+"""
+        llm_payload = {
+            "capabilities": [
+                {
+                    "canonicalKey": "contract-compliance-review",
+                    "label": "合同合规审查",
+                    "category": "skill",
+                    "userProficiency": "proficient",
+                    "confidence": 0.96,
+                    "lineNumbers": [7],
+                },
+                {
+                    "canonicalKey": "monetization-economy-design",
+                    "label": "商业化数值设计",
+                    "category": "experience",
+                    "userProficiency": "working",
+                    "confidence": 0.93,
+                    "lineNumbers": [8],
+                },
+                {
+                    "canonicalKey": "hallucinated-quantum-computing",
+                    "label": "量子计算研发",
+                    "category": "skill",
+                    "userProficiency": "expert",
+                    "confidence": 0.99,
+                    "lineNumbers": [999],
+                },
+            ]
+        }
+
+        class FakeResp:
+            ok = True
+
+            def json(self):
+                return {"choices": [{"message": {"content": json.dumps(llm_payload, ensure_ascii=False)}}]}
+
+        with (
+            patch.object(
+                evidence_service,
+                "resolve_extraction_llm_config",
+                return_value=("test-key", "http://127.0.0.1:11434/v1", "bossflow-extractor:3b"),
+            ),
+            patch.object(evidence_service.requests, "post", return_value=FakeResp()) as post_mock,
+        ):
+            preview = evidence_service.preview_resume_capability_import(content, use_llm=True)
+            self.assertEqual(preview["extractionMode"], "llm")
+            by_key = {item["canonicalKey"]: item for item in preview["proposals"]}
+            self.assertIn("contract-compliance-review", by_key)
+            self.assertIn("monetization-economy-design", by_key)
+            self.assertNotIn("hallucinated-quantum-computing", by_key)
+            self.assertEqual(post_mock.call_count, 1)
+
+            applied = evidence_service.apply_resume_capability_import(
+                content,
+                [
+                    {"proposalId": item["proposalId"], "selected": True, "userProficiency": item["userProficiency"]}
+                    for item in preview["proposals"]
+                ],
+                preview["sourceRevision"],
+            )
+            self.assertEqual(post_mock.call_count, 1)
+            imported_keys = {item["canonicalKey"] for item in applied["overview"]["capabilities"]}
+            self.assertIn("contract-compliance-review", imported_keys)
+            self.assertIn("monetization-economy-design", imported_keys)
+
     def test_classify_standalone_capability(self):
         content = "## Skills\n- Python\n"
         preview = evidence_service.preview_resume_capability_import(content)

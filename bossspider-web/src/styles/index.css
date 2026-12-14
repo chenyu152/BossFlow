@@ -509,9 +509,12 @@
 /* Multi-profile LLM settings cards, quick switcher, and editor. */
 .llm-active-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 .llm-active-bar > .settings-status { flex: 1 1 18rem; min-width: 0; }
-.llm-active-switcher { display: flex; flex: 0 1 22rem; min-width: min(17rem, 100%); align-items: center; gap: .55rem; }
-.llm-active-switcher > span { flex: none; color: var(--text-secondary); font-size: .66rem; font-weight: 680; white-space: nowrap; }
-.llm-active-switcher > .compact-select { flex: 1; min-width: 0; }
+.llm-role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+.llm-role-slot { display: grid; gap: .45rem; border: 1px solid var(--border-subtle); border-radius: .54rem; background: var(--surface-subtle); padding: .68rem .78rem; }
+.llm-role-slot__label { display: grid; gap: .14rem; }
+.llm-role-slot__label strong { color: var(--text-primary); font-size: .72rem; font-weight: 680; }
+.llm-role-slot__label small { color: var(--text-muted); font-size: .61rem; line-height: .95rem; }
+@media (max-width: 720px) { .llm-role-grid { grid-template-columns: 1fr; } }
 .llm-profile-list { display: grid; gap: .48rem; }
 .llm-profile-card { display: flex; align-items: center; justify-content: space-between; gap: .85rem; cursor: pointer; border: 1px solid var(--border-subtle); border-radius: .56rem; background: var(--surface-subtle); padding: .68rem .78rem; transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease; }
 .llm-profile-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
@@ -522,6 +525,7 @@
 .llm-profile-card__title strong { overflow: hidden; color: var(--text-primary); font-size: .74rem; font-weight: 680; text-overflow: ellipsis; white-space: nowrap; }
 .llm-profile-badge { flex: none; border-radius: 999px; padding: .16rem .42rem; font-size: .56rem; font-weight: 700; }
 .llm-profile-badge.is-active { background: var(--status-confirmed-surface); color: var(--status-confirmed); }
+.llm-profile-badge.is-extraction { background: var(--status-info-surface); color: var(--status-info); }
 .llm-profile-badge.is-editing { background: var(--surface-selected); color: var(--action-primary); }
 .llm-profile-card__main p { margin-top: .18rem; overflow: hidden; color: var(--text-secondary); font-size: .64rem; text-overflow: ellipsis; white-space: nowrap; }
 .llm-profile-card__main code { color: var(--text-muted); font-size: .62rem; }

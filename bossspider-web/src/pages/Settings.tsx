@@ -588,6 +588,23 @@ export function Settings({
     }
   };
 
+  const assignExtractionProfile = async (extractionProfileId: string) => {
+    if (switchingProfileId || extractionProfileId === (settings?.extractionProfileId || '')) return;
+    setSwitchingProfileId(extractionProfileId || '__follow__');
+    setError('');
+    setMessage('');
+    try {
+      const saved = await bossApi.setLlmRoleProfiles({ extractionProfileId });
+      setSettings(saved);
+      onUpdated(saved);
+      setMessage(t('settings.llm.extractionRoleUpdated'));
+    } catch (assignError) {
+      setError((assignError as Error).message);
+    } finally {
+      setSwitchingProfileId('');
+    }
+  };
+
   const removeProfile = async (profile: LlmProfileSummary) => {
     if (switchingProfileId || saving) return;
     if (!window.confirm(t('settings.llm.deleteConfirm', { name: profile.name }))) return;
@@ -750,9 +767,15 @@ export function Settings({
                   : t('settings.llm.configured'))
                 : t('settings.llm.notConfigured')}
             </div>
-            {savedProfiles.length > 1 && (
-              <div className="llm-active-switcher">
-                <span>{t('settings.llm.activeSwitchLabel')}</span>
+          </div>
+
+          {savedProfiles.length >= 1 && (
+            <div className="llm-role-grid">
+              <div className="llm-role-slot">
+                <div className="llm-role-slot__label">
+                  <strong>{t('settings.llm.activeSwitchLabel')}</strong>
+                  <small>{t('settings.llm.activeSwitchHint')}</small>
+                </div>
                 <CompactSelect
                   value={settings?.activeProfileId || savedProfiles[0].id}
                   options={savedProfiles.map((item) => ({
@@ -763,8 +786,26 @@ export function Settings({
                   ariaLabel={t('settings.llm.activeSwitchLabel')}
                 />
               </div>
-            )}
-          </div>
+              <div className="llm-role-slot">
+                <div className="llm-role-slot__label">
+                  <strong>{t('settings.llm.extractionSwitchLabel')}</strong>
+                  <small>{t('settings.llm.extractionSwitchHint')}</small>
+                </div>
+                <CompactSelect
+                  value={settings?.extractionProfileId || ''}
+                  options={[
+                    { value: '', label: t('settings.llm.extractionFollowActive') },
+                    ...savedProfiles.map((item) => ({
+                      value: item.id,
+                      label: `${item.name} · ${item.model}`,
+                    })),
+                  ]}
+                  onChange={(nextId) => void assignExtractionProfile(nextId)}
+                  ariaLabel={t('settings.llm.extractionSwitchLabel')}
+                />
+              </div>
+            </div>
+          )}
 
           {settings?.source === 'environment' && (
             <p className="desktop-setting-warning">{t('settings.llm.envOverrideWarning')}</p>
@@ -786,6 +827,9 @@ export function Settings({
                       <div className="llm-profile-card__title">
                         <strong>{profile.name}</strong>
                         {profile.isActive && <span className="llm-profile-badge is-active">{t('settings.llm.activeBadge')}</span>}
+                        {(profile.isExtraction || (!settings?.extractionProfileId && profile.isActive)) && (
+                          <span className="llm-profile-badge is-extraction">{t('settings.llm.extractionBadge')}</span>
+                        )}
                         {isEditing && <span className="llm-profile-badge is-editing">{t('settings.llm.editingBadge')}</span>}
                       </div>
                       <p>{profile.model} · <code>{profile.apiBase}</code></p>

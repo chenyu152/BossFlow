@@ -48,6 +48,7 @@ export type LlmProfileSummary = {
   apiBase: string;
   model: string;
   isActive: boolean;
+  isExtraction?: boolean;
   updatedAt: string;
 };
 
@@ -59,6 +60,10 @@ export type LlmSettingsStatus = {
   source: 'environment' | 'settings-file';
   activeProfileId: string;
   activeProfileName: string;
+  extractionProfileId: string;
+  effectiveExtractionProfileId: string;
+  effectiveExtractionProfileName: string;
+  extractionModel: string;
   profiles: LlmProfileSummary[];
 };
 
@@ -860,6 +865,7 @@ export type InterviewPrepResponse = {
 
 export type EvidenceRequirementCategory = 'skill' | 'experience' | 'behavior' | 'education' | 'location' | 'preference' | 'other';
 export type EvidenceRequirementImportance = 'required' | 'preferred' | 'context';
+export type EvidenceJdRole = 'responsibility' | 'qualification' | 'bonus' | 'unspecified';
 export type EvidenceVerificationMode = 'document_fact' | 'experience_fact' | 'preference' | 'behavior_example' | 'manual_review';
 export type EvidenceCoverageStatus = 'supported' | 'partial' | 'not_found' | 'user_confirmed_absent' | 'unknown';
 export type EvidenceClassification = 'done' | 'adjacent' | 'not_done' | 'unsure';
@@ -877,6 +883,7 @@ export type EvidenceRequirement = {
   category: EvidenceRequirementCategory;
   verificationMode?: EvidenceVerificationMode;
   importance: EvidenceRequirementImportance;
+  jdRole?: EvidenceJdRole;
   sourceKey: string;
   jdQuote: string;
   requiredProficiency?: ProficiencyLevel;
@@ -983,6 +990,9 @@ export type CapabilityProfile = {
   jobCount: number;
   requiredCount: number;
   preferredCount: number;
+  responsibilityCount?: number;
+  qualificationCount?: number;
+  bonusCount?: number;
   evidenceCount: number;
   sourceCount: number;
   proofStatus: CapabilityProofStatus;
@@ -1006,6 +1016,7 @@ export type CapabilityProfile = {
     requirementGroupLabel?: string;
     minimumSatisfied?: number;
     importance: EvidenceRequirementImportance;
+    jdRole?: EvidenceJdRole;
     jdQuote: string;
   }>;
   origin?: 'resume' | 'job_requirement' | 'user' | string;
@@ -1223,6 +1234,7 @@ export type ResumeCapabilityImportProposal = {
 export type ResumeCapabilityImportPreview = {
   ok: boolean;
   sourceRevision: string;
+  extractionMode?: 'llm' | 'local';
   proposals: ResumeCapabilityImportProposal[];
   staleImports: Array<Pick<CapabilityProfile, 'capabilityId' | 'canonicalKey' | 'label'>>;
   counts: {

@@ -10,18 +10,27 @@ from fastapi import HTTPException
 
 from backend.services.capability_service import merge_requirement_assessments, normalize_proficiency
 from backend.services.evidence_service import read_capability_catalog, sync_requirement_assessment
+from backend.services.jd_structure_service import (
+    annotate_jd_sections,
+    normalize_jd_arity_clarity,
+    normalize_jd_role,
+)
 from backend.services.job_service import get_jobs_by_ids
 from backend.services.greeting_service import sync_greeting_draft_from_report
 from backend.services.pipeline_service import find_pipeline_item, read_pipeline, update_pipeline_item_metadata
 from backend.services.project_service import resolve_project
-from backend.services.system_settings_service import resolve_active_llm_config
+from backend.services.system_settings_service import (
+    has_dedicated_extraction_profile,
+    resolve_active_llm_config,
+    resolve_extraction_llm_config,
+)
 from backend.storage.paths import BASE_DIR
 from backend.services.workspace_service import workspace_path
 
 CV_PATH = workspace_path("cv.md")
 PROFILE_PATH = workspace_path("profile.yml")
 REPORTS_DIR = workspace_path("reports/jobs")
-EVALUATION_PROFILE_VERSION = 3
+EVALUATION_PROFILE_VERSION = 4
 
 
 def _read_text(path: Path, limit: int | None = None) -> str:
@@ -31,8 +40,12 @@ def _read_text(path: Path, limit: int | None = None) -> str:
     return text[:limit].rstrip() if limit and len(text) > limit else text
 
 
-def _llm_config() -> tuple[str, str, str]:
-    api_key, api_base, model = resolve_active_llm_config()
+def _llm_config(purpose: str = "writing") -> tuple[str, str, str]:
+    api_key, api_base, model = (
+        resolve_extraction_llm_config()
+        if purpose == "extraction"
+        else resolve_active_llm_config()
+    )
     if not api_key:
         raise HTTPException(
             status_code=400,
@@ -73,7 +86,14 @@ def _load_pipeline_job(source_key: str) -> tuple[dict[str, Any], dict[str, Any]]
     return item, jobs[0]
 
 
-def _job_text(job: dict[str, Any]) -> str:
+def _job_text(job: dict[str, Any], *, annotated: bool = False) -> str:
+    raw_desc = (job.get("desc") or "")[:9000]
+    jd_body = raw_desc
+    extra_meta: list[str] = []
+    if annotated:
+        structure = annotate_jd_sections(raw_desc)
+        jd_body = structure["annotatedText"]
+        extra_meta.append(f"JD Structure Clarity Hint: {structure['jdClarity']}")
     return "\n".join(
         [
             f"Company: {job.get('company') or '-'}",
@@ -84,9 +104,10 @@ def _job_text(job: dict[str, Any]) -> str:
             f"Experience/Education: {job.get('exp') or '-'} / {job.get('edu') or '-'}",
             f"Categories: {', '.join(job.get('cats') or []) or job.get('tier') or '-'}",
             f"URL: {job.get('url') or '-'}",
+            *extra_meta,
             "",
             "JD:",
-            (job.get("desc") or "")[:9000],
+            jd_body,
         ]
     )
 
@@ -152,6 +173,7 @@ def _prompt(job: dict[str, Any], item: dict[str, Any]) -> list[dict[str, str]]:
 ---BOSSSPIDER_LLM_SUMMARY---
 SCORE: <1.0-5.0>
 FIT_LEVEL: <High Fit | Worth Reviewing | Weak Match | Skip Unless Strategic>
+JD_CLARITY: <structured | mixed | vague>
 RECOMMENDATION: <一句话建议>
 GREETING_READY: <yes|no>
 ---END_SUMMARY---
@@ -161,8 +183,9 @@ GREETING_READY: <yes|no>
 [
   {{
     "canonicalKey": "纯能力的稳定键，不含熟练度、年限、岗位名称",
-    "capabilityName": "原子能力名称，例如 C++、RAG、向量数据库",
-    "label": "忠实保留该岗位的完整要求表达",
+    "capabilityName": "原子能力名称，例如 C++、RAG、需求分析、法务合规审核",
+    "label": "忠实保留该岗位的完整职责或要求表达",
+    "jdRole": "responsibility|qualification|bonus|unspecified",
     "category": "skill|experience|behavior|education|location|preference|other",
     "verificationMode": "document_fact|experience_fact|preference|behavior_example|manual_review",
     "importance": "required|preferred|context",
@@ -173,7 +196,7 @@ GREETING_READY: <yes|no>
     "requirementGroupMode": "all_of|any_of",
     "requirementGroupLabel": "向用户解释任一满足关系的完整岗位要求；非任一满足组留空",
     "minimumSatisfied": 1,
-    "jdQuote": "JD 中的对应短句",
+    "jdQuote": "JD 中的对应短句（不含 [SECTION_HINT: ...] 提示标签）",
     "candidateEvidenceRefs": [
       {{"sourceType": "cv", "quote": "cv.md 中的对应原文或短摘要", "locator": "简历章节或项目名"}}
     ],
@@ -185,8 +208,15 @@ GREETING_READY: <yes|no>
 ---END_REQUIREMENT_ASSESSMENT---
 
 Requirement assessment 规则：
-- 提取 5-16 条对岗位决策最重要的要求；只合并“同一能力的重复表达”，不能合并相关但不同的能力。
-- 每个数组元素只能表达一个原子能力。RAG、向量数据库、Prompt Engineering、Tool Calling、LangChain、LangGraph、C++、Java 等必须分别输出。
+- 按 JD 实际信息密度动态提取 1-20 条原子项，同时覆盖【岗位职责】中的核心交付能力与【任职要求/加分项】中的技能资质；只合并“同一能力的重复表达”，不能合并相关但不同的能力。
+- 若 JD 描述极简或口语化模糊（JD_CLARITY=vague），有多少真实信息就提取多少条（即使只有 1-3 条），严禁为了凑数量脑补原文未提及的要求。
+- `[SECTION_HINT: ...]` 为无损段落结构软提示：
+  - `jdRole="responsibility"`：岗位日常负责的核心工作、交付任务或业务场景（通常由“负责/主导/搭建/推进”等引导，importance 一般为 required）；
+  - `jdRole="qualification"`：任职硬性门槛或必备技能/年限/学历（importance 为 required）；
+  - `jdRole="bonus"`：优先考虑、加分项（importance 为 preferred）；
+  - `jdRole="unspecified"`：混写口语化短句确实无法区分职责与门槛时使用；
+  - 若同一句话同时混写职责与门槛（如“负责海外投放策略，熟悉 SQL 优先”），必须按子句实际语义分别拆出 `responsibility` 与 `bonus`；`[SECTION_HINT: company_or_benefits_context]` 中的企业宣传与福利待遇不要提取为能力要求。
+- 每个数组元素只能表达一个原子能力。并列技能或交付职责必须分别输出。
 - 如果 JD 使用 “C++/Java”“RAG 与向量数据库”等并列或任选表达，仍拆成多个元素；每个元素的 label 和 jdQuote 可以保留同一段 JD 原文。
 - 必须区分“全部都要”和“满足任一即可”。“以及/并且/同时掌握”为 all_of；“或/任一/至少一门/任选其一/one of/any of”为 any_of。
 - any_of 的每个原子能力分别输出，但 requirementGroupMode 必须为 any_of，并共享 requirementGroupId、requirementGroupLabel 和 minimumSatisfied。其他要求使用 all_of 且组字段留空。
@@ -221,14 +251,96 @@ profile.yml：
 
 岗位信息：
 ```text
-{_job_text(job)}
+{_job_text(job, annotated=True)}
 ```
 """
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def _call_llm(messages: list[dict[str, str]], *, max_tokens: int = 5000, temperature: float = 0.25) -> str:
-    api_key, api_base, model = _llm_config()
+def _narrative_only_prompt(
+    job: dict[str, Any],
+    item: dict[str, Any],
+    extracted_requirements: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Build evaluation & greeting prompt when requirements were pre-extracted by the extraction model."""
+    cv_text = _read_text(CV_PATH, 12000)
+    profile_text = _read_text(PROFILE_PATH, 6000)
+    pre_score = item.get("score")
+    extracted_json = json.dumps(extracted_requirements, ensure_ascii=False, indent=2)
+    system = """你是 BossSpider 的求职岗位精评估助手。
+你的任务是根据 Boss 直聘岗位 JD、已由抽取模型结构化识别的岗位职责/要求与简历证据对齐结果、候选人 cv.md，生成一份可落地的岗位精评估报告。
+硬性规则：
+- 只能使用 JD、cv.md、profile.yml 中真实存在的信息，严禁编造经历、指标或背景。
+- “当前材料中未找到证据”不等于候选人不具备该能力，只标记为待确认或缺口。
+- 输出 Markdown，并在末尾包含 ---BOSSSPIDER_LLM_SUMMARY--- 块（无需重复输出 REQUIREMENT_ASSESSMENT JSON）。"""
+    user = f"""请按以下章节输出岗位精评估报告：
+
+# 岗位精评估
+
+## A. 岗位摘要
+提炼公司、岗位、城市、薪资、岗位链接、核心职责、硬性要求（若 JD 描述较模糊请明确指出）。
+
+## B. 简历匹配证据
+结合下方已提取对齐的职责/要求，用表格列出 JD 职责或要求、CV 对应证据、证据强度。
+
+## C. 缺口和风险
+列出核心职责/硬性门槛缺口、年限/行业风险，以及 JD 本身不清晰需要沟通确认之处。
+
+## D. 是否值得继续
+给出 1.0-5.0 分并解释原因（参考本地粗筛分数：{pre_score or "未粗筛"}）。
+
+## E. 定制简历建议
+只给调整与前置建议，说明哪些内容需用户确认事实，不直接改写简历。
+
+## F. Boss 打招呼草稿
+严格输出 2 条不同侧重点的短草稿，每条不超过 80 字，基于真实匹配点：
+### 话术 1（突出最强项目或业务匹配点）
+> 一条可直接使用的消息
+### 话术 2（突出技能组合或岗位兴趣）
+> 一条可直接使用的消息
+
+## G. 下一步动作
+给出明确建议：跳过 / 先收藏 / 生成定制简历 / 打招呼前人工确认 / 准备面试故事。
+
+末尾必须输出：
+---BOSSSPIDER_LLM_SUMMARY---
+SCORE: <1.0-5.0>
+FIT_LEVEL: <High Fit | Worth Reviewing | Weak Match | Skip Unless Strategic>
+JD_CLARITY: <structured | mixed | vague>
+RECOMMENDATION: <一句话建议>
+GREETING_READY: <yes|no>
+---END_SUMMARY---
+
+已结构化提取的岗位职责与任职要求：
+```json
+{extracted_json}
+```
+
+候选人 cv.md：
+```markdown
+{cv_text or "cv.md not found"}
+```
+
+profile.yml：
+```yaml
+{profile_text or "profile.yml not found"}
+```
+
+岗位信息：
+```text
+{_job_text(job, annotated=True)}
+```"""
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def _call_llm(
+    messages: list[dict[str, str]],
+    *,
+    max_tokens: int = 5000,
+    temperature: float = 0.25,
+    purpose: str = "writing",
+) -> str:
+    api_key, api_base, model = _llm_config(purpose=purpose)
     url = f"{api_base.rstrip('/')}/chat/completions"
     response = requests.post(
         url,
@@ -249,6 +361,7 @@ def _parse_summary(text: str) -> dict[str, Any]:
     summary = {
         "score": None,
         "fitLevel": "",
+        "jdClarity": "",
         "recommendation": "",
         "greetingReady": "",
     }
@@ -268,6 +381,8 @@ def _parse_summary(text: str) -> dict[str, Any]:
                 pass
         elif key == "FIT_LEVEL":
             summary["fitLevel"] = value
+        elif key == "JD_CLARITY":
+            summary["jdClarity"] = normalize_jd_arity_clarity(value, "")
         elif key == "RECOMMENDATION":
             summary["recommendation"] = value
         elif key == "GREETING_READY":
@@ -426,17 +541,25 @@ def _parse_requirement_assessment(text: str) -> list[dict[str, Any]]:
             refs = []
         elif coverage_status in {"supported", "partial"} and not refs:
             coverage_status = "not_found"
+        raw_quote = re.sub(r"\[SECTION_HINT:\s*[^\]]+\]\s*", "", str(raw_item.get("jdQuote") or "")).strip()
+        jd_role = normalize_jd_role(
+            raw_item.get("jdRole"),
+            label=label,
+            jd_quote=raw_quote,
+            importance=importance,
+        )
         requirements.append(
             {
                 "canonicalKey": canonical_key,
                 "capabilityName": str(raw_item.get("capabilityName") or "").strip(),
                 "label": label,
+                "jdRole": jd_role,
                 "category": category,
                 "verificationMode": verification_mode,
                 "importance": importance,
                 "requiredProficiency": normalize_proficiency(
                     raw_item.get("requiredProficiency"),
-                    f"{label} {raw_item.get('jdQuote') or ''}",
+                    f"{label} {raw_quote}",
                 ),
                 "requiredProficiencySource": str(raw_item.get("requiredProficiencySource") or "").strip(),
                 "proficiencyApplicable": raw_item.get("proficiencyApplicable"),
@@ -448,7 +571,7 @@ def _parse_requirement_assessment(text: str) -> list[dict[str, Any]]:
                 ),
                 "requirementGroupLabel": str(raw_item.get("requirementGroupLabel") or "").strip(),
                 "minimumSatisfied": raw_item.get("minimumSatisfied") or 1,
-                "jdQuote": str(raw_item.get("jdQuote") or "").strip(),
+                "jdQuote": raw_quote,
                 "candidateEvidenceRefs": refs,
                 "coverageStatus": coverage_status,
                 "rationale": str(raw_item.get("rationale") or "").strip(),
@@ -474,7 +597,7 @@ def _repair_requirement_messages(
 ---BOSSFLOW_REQUIREMENT_ASSESSMENT---
 <合法 JSON 数组；字段与上一条指令完全一致>
 ---END_REQUIREMENT_ASSESSMENT---
-必须输出 5-16 项重要要求，并继续遵守原子能力、熟练度适用性和 any_of 分组规则。""",
+按 JD 实际信息量输出 1-20 项重要职责或要求，并继续遵守 jdRole 归类、原子能力、熟练度适用性和 any_of 分组规则。""",
         },
     ]
 
@@ -490,12 +613,14 @@ def _structured_requirement_messages(job: dict[str, Any]) -> list[dict[str, str]
         )
     )
     capability_catalog_text = json.dumps(capability_catalog, ensure_ascii=False, separators=(",", ":"))
-    system = """你是 BossSpider 的岗位要求结构化提取器。
+    system = """你是 BossSpider 的跨行业岗位职责与要求结构化提取器。
 只根据岗位 JD、cv.md 和 profile.yml 输出机器可读 requirement assessment。
 不要输出 Markdown、解释、代码围栏或任何 JSON 之外的内容。
-必须输出 5-16 条最重要的原子要求；同一能力可以合并，相关但不同的能力不能合并。
-canonicalKey 和 capabilityName 表示跨岗位复用的能力身份，不得包含熟练度、年限或岗位名称。
+按 JD 实际信息密度动态输出 1-20 条原子职责与要求（模糊极简 JD 有多少真实信息就提多少条，严禁脑补凑数；公司福利与宣传语不要提取）。
+同一能力可以合并，相关但不同的能力不能合并。
+canonicalKey 和 capabilityName 表示跨岗位复用的纯能力身份，不得包含熟练度、年限或岗位名称。
 先检索用户消息中的已有能力目录：语义完全相同时必须复用 canonicalKey；相关、上下位或包含关系不得强行复用。
+使用 jdRole 标记每项在 JD 中的角色：responsibility（岗位职责/核心交付工作）、qualification（任职硬性门槛）、bonus（优先加分项）、unspecified（混写模糊无法区分）；同一句混写职责与要求时按子句实际语义分别标记。
 并列技能必须拆成多个元素；任一满足关系使用相同 requirementGroupId 和 any_of。
 candidateEvidenceRefs 只能引用 cv.md 中真实存在的内容；没有证据时必须为空数组并使用 not_found。
 coverageStatus 只能使用 supported、partial、not_found、unknown。
@@ -503,14 +628,14 @@ coverageStatus 只能使用 supported、partial、not_found、unknown。
 ---BOSSFLOW_REQUIREMENT_ASSESSMENT---
 [合法 JSON 数组]
 ---END_REQUIREMENT_ASSESSMENT---
-每项至少包含 canonicalKey、capabilityName、label、category、verificationMode、importance、
+每项包含 canonicalKey、capabilityName、label、jdRole、category、verificationMode、importance、
 requiredProficiency、proficiencyApplicable、jdQuote、candidateEvidenceRefs、coverageStatus、rationale、confidence。
 category 使用 skill|experience|behavior|education|location|preference|other；
 verificationMode 使用 document_fact|experience_fact|preference|behavior_example|manual_review；
 importance 使用 required|preferred|context；confidence 是 0 到 1 的数字。"""
     user = f"""岗位信息：
 ```text
-{_job_text(job)}
+{_job_text(job, annotated=True)}
 ```
 
 候选人 cv.md：
@@ -573,14 +698,42 @@ def _strip_requirement_assessment_block(text: str) -> str:
 
 def llm_evaluate_pipeline_item(source_key: str) -> dict[str, Any]:
     item, job = _load_pipeline_job(source_key)
-    report_text = _call_llm(_prompt(job, item))
+    structure_info = annotate_jd_sections(job.get("desc") or "")
+    requirement_assessment: list[dict[str, Any]] = []
+    report_text = ""
+
+    if has_dedicated_extraction_profile():
+        try:
+            dedicated_raw = _call_llm(
+                _structured_requirement_messages(job),
+                max_tokens=6000,
+                temperature=0.05,
+                purpose="extraction",
+            )
+            requirement_assessment = _parse_requirement_assessment(dedicated_raw)
+        except HTTPException:
+            requirement_assessment = []
+
+        if requirement_assessment:
+            report_text = _call_llm(
+                _narrative_only_prompt(job, item, requirement_assessment),
+                purpose="writing",
+            )
+
+    if not report_text:
+        report_text = _call_llm(_prompt(job, item), purpose="writing")
+        requirement_assessment = _parse_requirement_assessment(report_text)
+
     summary = _parse_summary(report_text)
-    requirement_assessment = _parse_requirement_assessment(report_text)
+    if not summary.get("jdClarity"):
+        summary["jdClarity"] = structure_info["jdClarity"]
+
     if not requirement_assessment:
         repair_text = _call_llm(
             _repair_requirement_messages(job, item, report_text),
             max_tokens=5000,
             temperature=0.05,
+            purpose="extraction",
         )
         requirement_assessment = _parse_requirement_assessment(repair_text)
         if not requirement_assessment:
@@ -588,6 +741,7 @@ def llm_evaluate_pipeline_item(source_key: str) -> dict[str, Any]:
                 _structured_requirement_messages(job),
                 max_tokens=6000,
                 temperature=0.05,
+                purpose="extraction",
             )
             requirement_assessment = _parse_requirement_assessment(structured_text)
             if not requirement_assessment:

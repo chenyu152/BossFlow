@@ -18,3 +18,9 @@ class LlmProfileCreate(BaseModel):
     apiBase: str = Field(default="", max_length=500)
     model: str = Field(default="", max_length=200)
     activate: bool = Field(default=True)
+
+
+class LlmRoleAssignmentUpdate(BaseModel):
+    activeProfileId: Optional[str] = Field(default=None, max_length=100)
+    extractionProfileId: Optional[str] = Field(default=None, max_length=100)
+

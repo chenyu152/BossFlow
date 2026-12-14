@@ -194,10 +194,29 @@ class SystemSettingsServiceTest(unittest.TestCase):
             self.assertEqual(act_resp.status_code, 200)
             self.assertEqual(act_resp.json()["activeProfileId"], p2_id)
             self.assertEqual(act_resp.json()["model"], "gpt-4.1-mini")
+            # By default extraction follows active profile
+            self.assertFalse(system_settings_service.has_dedicated_extraction_profile())
+            self.assertEqual(system_settings_service.resolve_extraction_llm_config()[2], "gpt-4.1-mini")
 
+            # Assign p1 as dedicated extraction/parsing model
+            role_resp = client.put(
+                "/api/system/llm-settings/roles",
+                json={"extractionProfileId": p1_id},
+            )
+            self.assertEqual(role_resp.status_code, 200)
+            self.assertEqual(role_resp.json()["extractionProfileId"], p1_id)
+            self.assertEqual(role_resp.json()["extractionModel"], "deepseek-chat")
+            self.assertTrue(system_settings_service.has_dedicated_extraction_profile())
+            self.assertEqual(system_settings_service.resolve_active_llm_config()[2], "gpt-4.1-mini")
+            self.assertEqual(system_settings_service.resolve_extraction_llm_config()[2], "deepseek-chat")
+
+            # Deleting dedicated extraction profile resets extraction back to active profile
             del_resp = client.delete(f"/api/system/llm-settings/profiles/{p1_id}")
             self.assertEqual(del_resp.status_code, 200)
             self.assertEqual(len(del_resp.json()["profiles"]), 1)
+            self.assertEqual(del_resp.json()["extractionProfileId"], "")
+            self.assertFalse(system_settings_service.has_dedicated_extraction_profile())
+            self.assertEqual(system_settings_service.resolve_extraction_llm_config()[2], "gpt-4.1-mini")
 
 
 if __name__ == "__main__":

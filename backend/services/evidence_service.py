@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
+import requests
 
 from backend.services.capability_service import (
     PROFICIENCY_RANK,
@@ -21,6 +22,7 @@ from backend.services.capability_service import (
     capability_definition_category,
     canonicalize_capability_key,
     compact_requirement_text,
+    find_catalog_capability,
     highest_proficiency,
     infer_proficiency,
     is_proficiency_applicable,
@@ -30,6 +32,8 @@ from backend.services.capability_service import (
     normalize_proficiency,
     reconcile_requirement_assessments,
 )
+from backend.services.jd_structure_service import normalize_jd_role
+from backend.services.system_settings_service import resolve_extraction_llm_config
 from backend.storage.file_lock import exclusive_file_lock
 from backend.storage.paths import BASE_DIR
 from backend.services.workspace_service import workspace_path
@@ -41,6 +45,7 @@ EVIDENCE_SCHEMA_VERSION = 7
 
 VERIFICATION_MODES = {"document_fact", "experience_fact", "preference", "behavior_example", "manual_review"}
 IMPROVEMENT_TASK_TYPES = {"learn", "project", "strengthen", "translate"}
+_RESUME_PREVIEW_LLM_CACHE: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
 def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -415,6 +420,15 @@ def _normalize_store(raw: Any) -> tuple[dict[str, Any], bool]:
             if requirement.get(field) != value:
                 requirement[field] = value
                 changed = True
+        jd_role = normalize_jd_role(
+            requirement.get("jdRole"),
+            label=str(requirement.get("label") or ""),
+            jd_quote=str(requirement.get("jdQuote") or ""),
+            importance=str(requirement.get("importance") or ""),
+        )
+        if requirement.get("jdRole") != jd_role:
+            requirement["jdRole"] = jd_role
+            changed = True
 
     requirements_by_id = {
         str(item.get("requirementId") or ""): item
@@ -762,6 +776,9 @@ def _capability_summary(store: dict[str, Any]) -> dict[str, Any]:
         ]
         required_count = sum(1 for item in related if item.get("importance") == "required")
         preferred_count = sum(1 for item in related if item.get("importance") == "preferred")
+        responsibility_count = sum(1 for item in related if item.get("jdRole") == "responsibility")
+        qualification_count = sum(1 for item in related if item.get("jdRole") == "qualification")
+        bonus_count = sum(1 for item in related if item.get("jdRole") == "bonus")
         label_counts = Counter(
             str(item.get("capabilityName") or "").strip()
             for item in related
@@ -832,6 +849,9 @@ def _capability_summary(store: dict[str, Any]) -> dict[str, Any]:
                 "jobCount": len(source_keys),
                 "requiredCount": required_count,
                 "preferredCount": preferred_count,
+                "responsibilityCount": responsibility_count,
+                "qualificationCount": qualification_count,
+                "bonusCount": bonus_count,
                 "evidenceCount": len(evidence_items),
                 "sourceCount": sum(len(item.get("sourceRefs") or []) for item in evidence_items),
                 "proofStatus": _proof_status(evidence_items),
@@ -856,6 +876,7 @@ def _capability_summary(store: dict[str, Any]) -> dict[str, Any]:
                         "requirementGroupLabel": item.get("requirementGroupLabel", ""),
                         "minimumSatisfied": item.get("minimumSatisfied", 1),
                         "importance": item.get("importance"),
+                        "jdRole": item.get("jdRole", "unspecified"),
                         "jdQuote": item.get("jdQuote"),
                     }
                     for item in related
@@ -1246,8 +1267,204 @@ def _resume_capability_candidates(content: str, store: dict[str, Any]) -> list[d
     return list(grouped.values())
 
 
-def preview_resume_capability_import(content: str) -> dict[str, Any]:
+def _extract_resume_capabilities_with_llm(content: str, store: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract cross-industry atomic capabilities from cv.md using the extraction LLM.
+
+    Every extracted item must anchor to at least one real line in cv.md;
+    ungrounded items or job-search preferences are discarded.
+    """
+    api_key, api_base, model = resolve_extraction_llm_config()
+    if not api_key or not content.strip():
+        return []
+
+    indexed_lines = [
+        (line_number, heading, text)
+        for line_number, heading, text in _resume_lines(content)
+        if not _excluded_resume_context(heading, text)
+    ]
+    if not indexed_lines:
+        return []
+
+    catalog = _capability_catalog_from_store(store)[:80]
+    numbered_cv = "\n".join(
+        f"L{line_number} [{heading or '正文'}]: {text}"
+        for line_number, heading, text in indexed_lines[:220]
+    )
+    system = """你是 BossFlow 的跨行业简历能力提取器。
+根据编号后的候选人简历行，提取候选人真实具备的原子能力（不限行业：技术、产品、设计、运营、市场、财务、法务、供应链、制造等均可）。
+规则：
+- 只提取简历原文中明确体现的技能、专业方法论、工具、业务经验、学历与工作年限；严禁脑补未写出的能力。
+- 不要提取求职意向城市、期望薪资、到岗时间等求职偏好。
+- 每项必须是单个原子能力（例如“PRD 撰写”“A/B 实验”“合同合规审查”“Python”应分别拆开），不含“熟悉/精通/3年”等修饰语。
+- 先检索下方已有能力目录：语义完全相同时必须复用其 canonicalKey 和 capabilityName。
+- lineNumbers 必须填写该能力对应的真实行号整数（如 [12, 15]）。
+- userProficiency 使用 unspecified|awareness|familiar|working|proficient|expert（了解=awareness, 熟悉=familiar, 掌握=working, 熟练=proficient, 精通=expert；未明示熟练度但有实际项目落地可填 working，仅提及或非技能填 unspecified）。
+只输出合法 JSON 对象：
+{"capabilities":[{"canonicalKey":"英文短横线或简短稳定键","label":"简洁中文或通用能力名","category":"skill|experience|behavior|education","userProficiency":"unspecified","confidence":0.95,"lineNumbers":[1]}]}"""
+    user = f"""已有能力目录（语义相同时优先复用）：
+{json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))}
+
+编号简历内容：
+{numbered_cv}"""
+
+    try:
+        resp = requests.post(
+            f"{api_base.rstrip('/')}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                "temperature": 0.1,
+                "max_tokens": 3500,
+            },
+            timeout=60,
+        )
+        if not resp.ok:
+            return []
+        raw_content = resp.json()["choices"][0]["message"]["content"]
+    except Exception:
+        return []
+
+    cleaned_raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(raw_content or "").strip(), flags=re.IGNORECASE)
+    payload: Any = None
+    try:
+        payload = json.loads(cleaned_raw)
+    except json.JSONDecodeError:
+        match = re.search(r"\{[\s\S]*\}|\[[\s\S]*\]", cleaned_raw)
+        if match:
+            try:
+                payload = json.loads(match.group(0))
+            except json.JSONDecodeError:
+                return []
+    items = payload.get("capabilities") if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        return []
+
+    line_map = {line_number: (heading, text) for line_number, heading, text in indexed_lines}
+    working_catalog = [*catalog, *_built_in_capability_catalog()]
+    grouped: dict[str, dict[str, Any]] = {}
+    allowed_categories = {"skill", "experience", "behavior", "education"}
+
+    for raw_item in items:
+        if not isinstance(raw_item, dict):
+            continue
+        raw_label = str(raw_item.get("label") or raw_item.get("capabilityName") or "").strip()
+        raw_key = str(raw_item.get("canonicalKey") or raw_label).strip()
+        if not raw_label or not raw_key:
+            continue
+        category = str(raw_item.get("category") or "skill").strip().lower()
+        if category not in allowed_categories:
+            category = "skill"
+
+        matched_lines: list[tuple[int, str, str]] = []
+        for raw_ln in raw_item.get("lineNumbers") or []:
+            try:
+                ln = int(str(raw_ln).lstrip("Ll"))
+            except (TypeError, ValueError):
+                continue
+            if ln in line_map:
+                matched_lines.append((ln, *line_map[ln]))
+        if not matched_lines:
+            quote = str(raw_item.get("quote") or "").strip()
+            for ln, heading, text in indexed_lines:
+                if (quote and quote in text) or (len(raw_label) >= 2 and raw_label.lower() in text.lower()):
+                    matched_lines.append((ln, heading, text))
+                    break
+        # Strict grounding: discard anything not backed by at least one real CV line
+        if not matched_lines:
+            continue
+
+        probe = {"canonicalKey": raw_key, "capabilityName": raw_label, "label": raw_label, "category": category}
+        catalog_hit = find_catalog_capability(probe, working_catalog)
+        if catalog_hit:
+            key = _capability_key(catalog_hit.get("canonicalKey"), catalog_hit.get("category") or category)
+            label = canonical_capability_label(
+                key,
+                str(catalog_hit.get("capabilityName") or catalog_hit.get("label") or raw_label),
+            )
+        else:
+            key = _capability_key(raw_key, category)
+            label = canonical_capability_label(key, raw_label)
+        if not key:
+            continue
+
+        try:
+            confidence = max(0.5, min(1.0, float(raw_item.get("confidence", 0.92))))
+        except (TypeError, ValueError):
+            confidence = 0.92
+        proficiency = normalize_proficiency(
+            raw_item.get("userProficiency"),
+            " ".join(text for _, _, text in matched_lines),
+        )
+        if category in {"education"} or key == "experience-years":
+            proficiency = "unspecified"
+
+        capability_id = _canonical_group_id(key)
+        entry = grouped.setdefault(
+            key,
+            {
+                "canonicalKey": key,
+                "capabilityId": capability_id,
+                "label": label,
+                "category": category,
+                "proficiencyApplicable": False,
+                "userProficiency": "unspecified",
+                "confidence": confidence,
+                "sourceRefs": [],
+            },
+        )
+        entry["confidence"] = max(float(entry["confidence"]), confidence)
+        entry["userProficiency"] = highest_proficiency([
+            str(entry.get("userProficiency") or "unspecified"),
+            proficiency,
+        ])
+        if entry["userProficiency"] != "unspecified" and category == "skill":
+            entry["proficiencyApplicable"] = True
+        for ln, heading, text in matched_lines[:4]:
+            ref = {
+                "type": "cv",
+                "ref": f"cv.md#L{ln}",
+                "quote": text,
+                "heading": heading,
+            }
+            if not any(existing["ref"] == ref["ref"] for existing in entry["sourceRefs"]):
+                entry["sourceRefs"].append(ref)
+
+    return list(grouped.values())
+
+
+def _merge_resume_candidates(
+    primary: list[dict[str, Any]],
+    secondary: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    for candidate in [*primary, *secondary]:
+        key = str(candidate.get("canonicalKey") or "")
+        if not key:
+            continue
+        existing = merged.get(key)
+        if existing is None:
+            merged[key] = copy.deepcopy(candidate)
+            continue
+        existing["confidence"] = max(float(existing.get("confidence") or 0), float(candidate.get("confidence") or 0))
+        existing["userProficiency"] = highest_proficiency([
+            str(existing.get("userProficiency") or "unspecified"),
+            str(candidate.get("userProficiency") or "unspecified"),
+        ])
+        existing["proficiencyApplicable"] = bool(
+            existing.get("proficiencyApplicable") or candidate.get("proficiencyApplicable")
+        )
+        seen_refs = {ref.get("ref") for ref in existing.get("sourceRefs") or []}
+        for ref in candidate.get("sourceRefs") or []:
+            if ref.get("ref") not in seen_refs:
+                existing.setdefault("sourceRefs", []).append(ref)
+                seen_refs.add(ref.get("ref"))
+    return list(merged.values())
+
+
+def preview_resume_capability_import(content: str, *, use_llm: bool = False) -> dict[str, Any]:
     source_revision = _resume_source_revision(content)
+    store_cache_key = (str(EVIDENCE_STORE_PATH), source_revision)
     with exclusive_file_lock(EVIDENCE_LOCK_PATH):
         store = _read_store_unlocked()
         overview = _overview(store)
@@ -1262,9 +1479,24 @@ def preview_resume_capability_import(content: str) -> dict[str, Any]:
                 continue
             for capability_id in item.get("capabilityIds") or []:
                 evidence_by_capability.setdefault(str(capability_id), []).append(item)
+
+        deterministic_candidates = _resume_capability_candidates(content, store)
+        llm_candidates: list[dict[str, Any]] = []
+        if use_llm or store_cache_key in _RESUME_PREVIEW_LLM_CACHE:
+            cached = _RESUME_PREVIEW_LLM_CACHE.get(store_cache_key)
+            if cached is None and use_llm:
+                cached = _extract_resume_capabilities_with_llm(content, store)
+                if cached:
+                    if len(_RESUME_PREVIEW_LLM_CACHE) >= 32:
+                        _RESUME_PREVIEW_LLM_CACHE.pop(next(iter(_RESUME_PREVIEW_LLM_CACHE)))
+                    _RESUME_PREVIEW_LLM_CACHE[store_cache_key] = cached
+            llm_candidates = cached or []
+
+        all_candidates = _merge_resume_candidates(llm_candidates, deterministic_candidates)
+        extraction_mode = "llm" if llm_candidates else "local"
         proposals = []
         extracted_ids: set[str] = set()
-        for candidate in _resume_capability_candidates(content, store):
+        for candidate in all_candidates:
             capability_id = candidate["capabilityId"]
             extracted_ids.add(capability_id)
             existing_capability = existing_by_key.get(candidate["canonicalKey"])
@@ -1316,6 +1548,7 @@ def preview_resume_capability_import(content: str) -> dict[str, Any]:
     return {
         "ok": True,
         "sourceRevision": source_revision,
+        "extractionMode": extraction_mode,
         "proposals": proposals,
         "staleImports": stale,
         "counts": {
@@ -1522,6 +1755,12 @@ def upsert_requirements(requirements: list[dict[str, Any]]) -> dict[str, Any]:
                 f"{item.get('label') or ''} {item.get('jdQuote') or ''}",
             )
             item["verificationMode"] = _verification_mode(item.get("category"), item.get("verificationMode"))
+            item["jdRole"] = normalize_jd_role(
+                item.get("jdRole"),
+                label=str(item.get("label") or ""),
+                jd_quote=str(item.get("jdQuote") or ""),
+                importance=str(item.get("importance") or ""),
+            )
             item["active"] = True
             requirement_id = (
                 _stable_requirement_id(str(item.get("sourceKey") or ""), canonical_key)
@@ -1650,6 +1889,12 @@ def sync_requirement_assessment(source_key: str, assessments: list[dict[str, Any
                         assessment.get("verificationMode"),
                     ),
                     "label": str(assessment.get("label") or canonical_key).strip(),
+                    "jdRole": normalize_jd_role(
+                        assessment.get("jdRole"),
+                        label=str(assessment.get("label") or ""),
+                        jd_quote=str(assessment.get("jdQuote") or ""),
+                        importance=str(assessment.get("importance") or ""),
+                    ),
                     "category": str(assessment.get("category") or "other"),
                     "importance": str(assessment.get("importance") or "context"),
                     "sourceKey": source_key,

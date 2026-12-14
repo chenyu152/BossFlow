@@ -7,7 +7,7 @@ from typing import Any
 import requests
 from pydantic import ValidationError
 
-from backend.services.system_settings_service import llm_settings_status, reveal_llm_api_key
+from backend.services.system_settings_service import resolve_extraction_llm_config
 from .schema import Resume
 
 
@@ -112,9 +112,8 @@ def _validation_message(error: ValidationError) -> str:
 # ── config ──────────────────────────────────────────────
 
 def _load_api_config(env_path: str | None = None) -> tuple[str, str, str]:
-    """Read the system-wide LLM settings used by the BossFlow UI."""
-    settings = llm_settings_status()
-    return reveal_llm_api_key(), str(settings["apiBase"]), str(settings["model"])
+    """Read the extraction/parsing LLM settings (falling back to active LLM profile)."""
+    return resolve_extraction_llm_config()
 
 
 def _call_llm(messages: list[dict[str, str]], response_json: bool = True) -> str:

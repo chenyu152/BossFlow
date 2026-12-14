@@ -139,12 +139,20 @@ def _load_profile_store() -> dict[str, Any]:
             active_id = profiles[0]["id"]
         elif not profiles:
             active_id = ""
-        return {"version": 1, "activeProfileId": active_id, "profiles": profiles}
+        extraction_id = str(raw.get("extractionProfileId") or "").strip() if isinstance(raw, dict) else ""
+        if extraction_id and not any(item["id"] == extraction_id for item in profiles):
+            extraction_id = ""
+        return {
+            "version": 1,
+            "activeProfileId": active_id,
+            "extractionProfileId": extraction_id,
+            "profiles": profiles,
+        }
 
     legacy = _legacy_env_profile()
     if legacy:
-        return {"version": 1, "activeProfileId": legacy["id"], "profiles": [legacy]}
-    return {"version": 1, "activeProfileId": "", "profiles": []}
+        return {"version": 1, "activeProfileId": legacy["id"], "extractionProfileId": "", "profiles": [legacy]}
+    return {"version": 1, "activeProfileId": "", "extractionProfileId": "", "profiles": []}
 
 
 def _save_profile_store(store: dict[str, Any]) -> None:
@@ -153,6 +161,7 @@ def _save_profile_store(store: dict[str, Any]) -> None:
     payload = {
         "version": 1,
         "activeProfileId": store.get("activeProfileId") or "",
+        "extractionProfileId": store.get("extractionProfileId") or "",
         "profiles": store.get("profiles") or [],
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -266,16 +275,55 @@ def resolve_active_llm_config() -> tuple[str, str, str]:
     return api_key, api_base, model
 
 
+def resolve_extraction_llm_config() -> tuple[str, str, str]:
+    """Resolve the model config for structured extraction and resume parsing.
+
+    Falls back to the active evaluation/writing profile when no dedicated
+    extraction profile is selected.
+    """
+    env_extract_key = (os.getenv("BOSSSPIDER_EXTRACTION_LLM_API_KEY") or "").strip()
+    if env_extract_key:
+        active_key, active_base, active_model = resolve_active_llm_config()
+        return (
+            env_extract_key,
+            (os.getenv("BOSSSPIDER_EXTRACTION_LLM_API_BASE") or active_base or DEFAULT_API_BASE).strip(),
+            (os.getenv("BOSSSPIDER_EXTRACTION_LLM_MODEL") or active_model or DEFAULT_MODEL).strip(),
+        )
+    store = _load_profile_store()
+    extraction_id = str(store.get("extractionProfileId") or "").strip()
+    if extraction_id:
+        for item in store.get("profiles") or []:
+            if item["id"] == extraction_id and item.get("apiKey"):
+                return item["apiKey"], item["apiBase"], item["model"]
+    return resolve_active_llm_config()
+
+
+def has_dedicated_extraction_profile() -> bool:
+    if (os.getenv("BOSSSPIDER_EXTRACTION_LLM_API_KEY") or "").strip():
+        return True
+    store = _load_profile_store()
+    extraction_id = str(store.get("extractionProfileId") or "").strip()
+    active_id = str(store.get("activeProfileId") or "").strip()
+    if not extraction_id or extraction_id == active_id:
+        return False
+    return any(item["id"] == extraction_id for item in (store.get("profiles") or []))
+
+
 def llm_settings_status() -> dict[str, object]:
     api_key, api_base, model, environment_configured, store = _resolved_llm_values()
     active_id = str(store.get("activeProfileId") or "")
+    extraction_id = str(store.get("extractionProfileId") or "")
     profiles_raw: list[dict[str, str]] = store.get("profiles") or []
     active_name = ""
+    extraction_profile: dict[str, str] | None = None
     serialized_profiles: list[dict[str, object]] = []
     for item in profiles_raw:
         is_active = item["id"] == active_id
+        is_extraction = item["id"] == extraction_id
         if is_active:
             active_name = item["name"]
+        if is_extraction:
+            extraction_profile = item
         serialized_profiles.append(
             {
                 "id": item["id"],
@@ -285,9 +333,13 @@ def llm_settings_status() -> dict[str, object]:
                 "apiBase": item["apiBase"],
                 "model": item["model"],
                 "isActive": is_active,
+                "isExtraction": is_extraction,
                 "updatedAt": item.get("updatedAt") or "",
             }
         )
+    effective_extraction_id = extraction_profile["id"] if extraction_profile else active_id
+    effective_extraction_name = extraction_profile["name"] if extraction_profile else active_name
+    effective_extraction_model = extraction_profile["model"] if extraction_profile else model
     return {
         "configured": bool(api_key),
         "apiKeyMasked": _mask_api_key(api_key),
@@ -296,6 +348,10 @@ def llm_settings_status() -> dict[str, object]:
         "source": "environment" if environment_configured else "settings-file",
         "activeProfileId": active_id,
         "activeProfileName": active_name,
+        "extractionProfileId": extraction_profile["id"] if extraction_profile else "",
+        "effectiveExtractionProfileId": effective_extraction_id,
+        "effectiveExtractionProfileName": effective_extraction_name,
+        "extractionModel": effective_extraction_model,
         "profiles": serialized_profiles,
     }
 
@@ -466,6 +522,32 @@ def activate_llm_profile(profile_id: str) -> dict[str, object]:
     return llm_settings_status()
 
 
+def set_llm_role_profiles(
+    *,
+    active_profile_id: str | None = None,
+    extraction_profile_id: str | None = None,
+) -> dict[str, object]:
+    store = _load_profile_store()
+    profiles: list[dict[str, str]] = list(store.get("profiles") or [])
+    by_id = {item["id"]: item for item in profiles}
+
+    if active_profile_id is not None:
+        cleaned_active = active_profile_id.strip()
+        if cleaned_active not in by_id:
+            raise ValueError("LLM profile not found")
+        store["activeProfileId"] = cleaned_active
+
+    if extraction_profile_id is not None:
+        cleaned_extract = extraction_profile_id.strip()
+        if cleaned_extract and cleaned_extract not in by_id:
+            raise ValueError("Extraction LLM profile not found")
+        store["extractionProfileId"] = cleaned_extract
+
+    _save_profile_store(store)
+    _sync_active_to_env(_active_profile_from_store(store))
+    return llm_settings_status()
+
+
 def delete_llm_profile(profile_id: str) -> dict[str, object]:
     store = _load_profile_store()
     profiles: list[dict[str, str]] = list(store.get("profiles") or [])
@@ -475,6 +557,8 @@ def delete_llm_profile(profile_id: str) -> dict[str, object]:
     store["profiles"] = remaining
     if store.get("activeProfileId") == profile_id:
         store["activeProfileId"] = remaining[0]["id"] if remaining else ""
+    if store.get("extractionProfileId") == profile_id:
+        store["extractionProfileId"] = ""
     _save_profile_store(store)
     _sync_active_to_env(_active_profile_from_store(store))
     return llm_settings_status()

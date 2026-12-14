@@ -640,6 +640,7 @@ def atomicize_requirement(requirement: dict[str, Any]) -> list[dict[str, Any]]:
 
 def merge_requirement_assessments(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     importance_rank = {"context": 0, "preferred": 1, "required": 2}
+    role_rank = {"unspecified": 0, "bonus": 1, "qualification": 2, "responsibility": 3}
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     for item in items:
         for atom in atomicize_requirement(item):
@@ -656,6 +657,11 @@ def merge_requirement_assessments(items: list[dict[str, Any]]) -> list[dict[str,
                 0,
             ):
                 current["importance"] = atom.get("importance")
+            if role_rank.get(str(atom.get("jdRole") or "unspecified"), 0) > role_rank.get(
+                str(current.get("jdRole") or "unspecified"),
+                0,
+            ):
+                current["jdRole"] = atom.get("jdRole")
             current["requiredProficiency"] = highest_proficiency(
                 [
                     str(current.get("requiredProficiency") or "unspecified"),

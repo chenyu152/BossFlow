@@ -169,6 +169,13 @@ export const bossApi = {
     });
   },
 
+  setLlmRoleProfiles(body: { activeProfileId?: string; extractionProfileId?: string }) {
+    return request<LlmSettingsStatus>('/api/system/llm-settings/roles', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
   deleteLlmProfile(profileId: string) {
     return request<LlmSettingsStatus>(`/api/system/llm-settings/profiles/${encodeURIComponent(profileId)}`, {
       method: 'DELETE',

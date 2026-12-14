@@ -421,6 +421,98 @@ class LlmEvaluationIntegrationTest(unittest.TestCase):
             self.assertEqual(metadata_patch["requirementCount"], 1)
             self.assertEqual(metadata_patch["blockingGapCount"], 1)
 
+    def test_jd_soft_section_annotation_handles_structured_mixed_and_vague_jds(self):
+        from backend.services.jd_structure_service import annotate_jd_sections, normalize_jd_role
+
+        # Flattened single-line JD (common after clean_desc)
+        structured = annotate_jd_sections(
+            "岗位职责：1.负责AI智能体评测体系建设与Badcase闭环；2.主导跨团队需求落地。任职要求：1.3年以上产品经验；2.熟悉SQL与AB实验。加分项：有海外ToB经验优先。福利待遇：六险一金。"
+        )
+        self.assertEqual(structured["jdClarity"], "structured")
+        self.assertIn("[SECTION_HINT: responsibility]", structured["annotatedText"])
+        self.assertIn("[SECTION_HINT: qualification]", structured["annotatedText"])
+        self.assertIn("[SECTION_HINT: bonus]", structured["annotatedText"])
+        self.assertIn("[SECTION_HINT: company_or_benefits_context]", structured["annotatedText"])
+        self.assertIn("Badcase闭环", structured["annotatedText"])
+
+        mixed = annotate_jd_sections(
+            "1. 负责核心战斗系统与数值平衡设计；2. 跟进版本迭代与体验调优；3. 熟悉Excel与VBA，热爱动作游戏者优先。"
+        )
+        self.assertEqual(mixed["jdClarity"], "mixed")
+        self.assertIn("[SECTION_HINT: unstructured_mixed]", mixed["annotatedText"])
+
+        vague = annotate_jd_sections("招做过海外产品的，懂点AI最好，待遇面议。")
+        self.assertEqual(vague["jdClarity"], "vague")
+
+        self.assertEqual(normalize_jd_role("", jd_quote="1. 负责智能体评测体系搭建", importance="required"), "responsibility")
+        self.assertEqual(normalize_jd_role("", jd_quote="熟悉 SQL 与数据分析", importance="required"), "qualification")
+        self.assertEqual(normalize_jd_role("", jd_quote="有海外经验者优先", importance="preferred"), "bonus")
+
+    def test_dedicated_extraction_profile_decouples_extraction_and_writing_calls(self):
+        extracted_req = {
+            "canonicalKey": "combat-balance-design",
+            "capabilityName": "战斗数值平衡设计",
+            "label": "负责核心战斗数值平衡设计",
+            "jdRole": "responsibility",
+            "category": "skill",
+            "importance": "required",
+            "jdQuote": "[SECTION_HINT: responsibility] 负责核心战斗数值平衡设计",
+            "candidateEvidenceRefs": [],
+            "coverageStatus": "not_found",
+            "confidence": 0.92,
+        }
+        extraction_resp = (
+            "---BOSSFLOW_REQUIREMENT_ASSESSMENT---\n"
+            f"{json.dumps([extracted_req], ensure_ascii=False)}\n"
+            "---END_REQUIREMENT_ASSESSMENT---"
+        )
+        narrative_resp = (
+            "# 岗位精评估\n## A. 岗位摘要\n测试报告正文\n"
+            "---BOSSSPIDER_LLM_SUMMARY---\n"
+            "SCORE: 4.1\nFIT_LEVEL: High Fit\nJD_CLARITY: structured\nRECOMMENDATION: 建议投递\nGREETING_READY: yes\n"
+            "---END_SUMMARY---\n"
+        )
+        evidence_summary = {
+            "requirementCount": 1,
+            "supportedRequirementCount": 0,
+            "potentialEvidenceRequirementCount": 0,
+            "unresolvedRequirementCount": 1,
+            "blockingGapCount": 1,
+            "requirementAssessedAt": "2026-12-14T10:00:00+08:00",
+        }
+        purposes = []
+
+        def fake_call_llm(_messages, *, purpose="writing", **_kwargs):
+            purposes.append(purpose)
+            return extraction_resp if purpose == "extraction" else narrative_resp
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                patch.object(llm_evaluation_service, "REPORTS_DIR", Path(temp_dir)),
+                patch.object(llm_evaluation_service, "has_dedicated_extraction_profile", return_value=True),
+                patch.object(
+                    llm_evaluation_service,
+                    "_load_pipeline_job",
+                    return_value=({"score": 4}, {"company": "游戏工作室", "title": "战斗策划", "desc": "岗位职责：负责核心战斗数值平衡设计"}),
+                ),
+                patch.object(llm_evaluation_service, "_call_llm", side_effect=fake_call_llm),
+                patch.object(llm_evaluation_service, "_next_report_id", return_value="002"),
+                patch.object(
+                    llm_evaluation_service,
+                    "sync_requirement_assessment",
+                    return_value={"summary": evidence_summary, "coverages": []},
+                ),
+                patch.object(llm_evaluation_service, "update_pipeline_item_metadata"),
+                patch.object(llm_evaluation_service, "sync_greeting_draft_from_report"),
+                patch.object(llm_evaluation_service, "read_pipeline", return_value={"pending": [], "processed": []}),
+            ):
+                result = llm_evaluation_service.llm_evaluate_pipeline_item("game:1")
+
+        self.assertEqual(purposes, ["extraction", "writing"])
+        self.assertEqual(result["requirementAssessment"][0]["jdRole"], "responsibility")
+        self.assertEqual(result["requirementAssessment"][0]["jdQuote"], "负责核心战斗数值平衡设计")
+        self.assertEqual(result["summary"]["jdClarity"], "structured")
+
 
 if __name__ == "__main__":
     unittest.main()

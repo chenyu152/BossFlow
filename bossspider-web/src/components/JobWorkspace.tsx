@@ -1119,6 +1119,15 @@ export function JobWorkspace({
                               <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-400">
                                 {t(`jobWorkspace.evidence.categories.${requirement.category}`)}
                               </span>
+                              {requirement.jdRole && requirement.jdRole !== 'unspecified' && (
+                                <span className="rounded border border-indigo-900/60 bg-indigo-950/30 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                                  {requirement.jdRole === 'responsibility'
+                                    ? (i18n.language.startsWith('en') ? 'Core duty' : '岗位职责')
+                                    : requirement.jdRole === 'qualification'
+                                      ? (i18n.language.startsWith('en') ? 'Qualification' : '任职要求')
+                                      : (i18n.language.startsWith('en') ? 'Bonus' : '加分项')}
+                                </span>
+                              )}
                             </div>
                           </div>
                           <span className={`shrink-0 rounded border px-2 py-1 text-[10px] font-medium ${status.classes}`}>

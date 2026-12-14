@@ -138,7 +138,7 @@ function CapabilityCard({
       <div className="capability-card__body">
         <span className="capability-card__category">{copy.categories[capability.category] || capability.category}</span>
         <h3>{capability.label}</h3>
-        <p>{copy.coverageSummary(capability.jobCount, capability.requiredCount, capability.preferredCount)}</p>
+        <p>{copy.coverageSummary(capability.jobCount, capability.requiredCount, capability.preferredCount, capability.responsibilityCount || 0)}</p>
         {capability.proficiencyApplicable && (
           <div className="capability-card__proficiency">
             <span>{copy.myProficiency}</span>
@@ -229,7 +229,16 @@ function createCopy(isZh: boolean) {
       location: '城市约束',
       preference: '工作偏好',
     } as Record<string, string>,
-    coverageSummary: (jobs: number, required: number, preferred: number) => `覆盖 ${jobs} 个岗位 · ${required} 个硬性要求 · ${preferred} 个加分项`,
+    coverageSummary: (jobs: number, required: number, preferred: number, responsibilities = 0) =>
+      responsibilities > 0
+        ? `覆盖 ${jobs} 个岗位 · ${responsibilities} 项职责 · ${required} 个硬要求${preferred ? ` · ${preferred} 个加分` : ''}`
+        : `覆盖 ${jobs} 个岗位 · ${required} 个硬性要求 · ${preferred} 个加分项`,
+    jdRoles: {
+      responsibility: '核心职责',
+      qualification: '任职门槛',
+      bonus: '优先加分',
+      unspecified: '',
+    } as Record<string, string>,
     detailCoverage: '岗位覆盖',
     detailEvidence: '证明材料',
     requirementSource: '岗位要求来源',
@@ -347,7 +356,16 @@ function createCopy(isZh: boolean) {
     proofStatuses: { none: 'No proof material', self_reported: 'Self-reported', resume_recorded: 'Recorded in resume', source_backed: 'Source-backed', external_verified: 'External credential' } as Record<CapabilityProfile['proofStatus'], string>,
     tiers: { core: 'Core', high_value: 'High value', common: 'Common', specialized: 'Specialized' } as Record<CapabilityImpactTier, string>,
     categories: { skill: 'Skill', experience: 'Experience', behavior: 'Behavior', education: 'Education', other: 'Other', location: 'Location', preference: 'Preference' } as Record<string, string>,
-    coverageSummary: (jobs: number, required: number, preferred: number) => `${jobs} jobs · ${required} required · ${preferred} preferred`,
+    coverageSummary: (jobs: number, required: number, preferred: number, responsibilities = 0) =>
+      responsibilities > 0
+        ? `${jobs} jobs · ${responsibilities} duties · ${required} required${preferred ? ` · ${preferred} preferred` : ''}`
+        : `${jobs} jobs · ${required} required · ${preferred} preferred`,
+    jdRoles: {
+      responsibility: 'Core duty',
+      qualification: 'Qualification',
+      bonus: 'Bonus',
+      unspecified: '',
+    } as Record<string, string>,
     detailCoverage: 'Job coverage',
     detailEvidence: 'Proof materials',
     requirementSource: 'Requirement sources',
@@ -986,6 +1004,9 @@ export function Evidence({
                         <p>{requirement.jdQuote || '-'}</p>
                         <small>
                           {copy.sourceJob}：{requirement.sourceLabel || requirement.jobTitle || (isZh ? '岗位信息已失效' : 'Job metadata unavailable')}
+                          {requirement.jdRole && copy.jdRoles[requirement.jdRole] && (
+                            <>{' · '}{copy.jdRoles[requirement.jdRole]}</>
+                          )}
                           {requirement.requirementGroupMode === 'any_of' && (
                             <>{' · '}{copy.anyOfRequirement}</>
                           )}
