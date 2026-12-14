@@ -40,12 +40,26 @@ export type AccountActivitySyncResponse = { ok: boolean; status: string; account
 export type AccountActivityImportResponse = { ok: boolean; mode: 'library' | 'candidate'; projectJobIds: number[]; imported: number; failed: { id: number; reason: string }[] };
 export type AccountActivityDataChange = { kind: 'import' | 'sync'; mode?: 'library' | 'candidate' };
 
+export type LlmProfileSummary = {
+  id: string;
+  name: string;
+  configured: boolean;
+  apiKeyMasked: string;
+  apiBase: string;
+  model: string;
+  isActive: boolean;
+  updatedAt: string;
+};
+
 export type LlmSettingsStatus = {
   configured: boolean;
   apiKeyMasked: string;
   apiBase: string;
   model: string;
   source: 'environment' | 'settings-file';
+  activeProfileId: string;
+  activeProfileName: string;
+  profiles: LlmProfileSummary[];
 };
 
 export type AutomationCadence = 'daily' | 'weekdays' | 'weekly';

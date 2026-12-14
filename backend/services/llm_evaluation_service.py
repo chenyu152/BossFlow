@@ -14,6 +14,7 @@ from backend.services.job_service import get_jobs_by_ids
 from backend.services.greeting_service import sync_greeting_draft_from_report
 from backend.services.pipeline_service import find_pipeline_item, read_pipeline, update_pipeline_item_metadata
 from backend.services.project_service import resolve_project
+from backend.services.system_settings_service import resolve_active_llm_config
 from backend.storage.paths import BASE_DIR
 from backend.services.workspace_service import workspace_path
 
@@ -30,40 +31,12 @@ def _read_text(path: Path, limit: int | None = None) -> str:
     return text[:limit].rstrip() if limit and len(text) > limit else text
 
 
-def _env_file_values() -> dict[str, str]:
-    env_path = BASE_DIR / ".env"
-    values: dict[str, str] = {}
-    if not env_path.exists():
-        return values
-    for raw in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
-
-
-def _env(name: str, fallback: str = "") -> str:
-    return os.getenv(name) or _env_file_values().get(name, fallback)
-
-
 def _llm_config() -> tuple[str, str, str]:
-    api_key = (
-        _env("BOSSSPIDER_LLM_API_KEY")
-        or _env("DEEPSEEK_API_KEY")
-        or _env("OPENAI_API_KEY")
-    )
-    api_base = (
-        _env("BOSSSPIDER_LLM_API_BASE")
-        or _env("DEEPSEEK_API_BASE")
-        or _env("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
-    )
-    model = _env("BOSSSPIDER_LLM_MODEL") or _env("DEEPSEEK_MODEL", "deepseek-v4-flash")
+    api_key, api_base, model = resolve_active_llm_config()
     if not api_key:
         raise HTTPException(
             status_code=400,
-            detail=f"Missing LLM API key. Set BOSSSPIDER_LLM_API_KEY or DEEPSEEK_API_KEY in environment or {BASE_DIR / '.env'}.",
+            detail=f"Missing LLM API key. Configure an LLM profile in Settings or set BOSSSPIDER_LLM_API_KEY in {BASE_DIR / '.env'}.",
         )
     return api_key, api_base, model
 

@@ -41,7 +41,7 @@ from backend.schemas.jobs import JobCreateRequest, JobLiveStatusUpdateRequest
 from backend.schemas.pipeline import AddJobsToPipelineRequest, EvaluatePipelineItemRequest, LlmEvaluatePipelineItemRequest, PipelineDeleteRequest, PipelineStatusRequest, ScoreJobsRequest, ScorePipelineRequest
 from backend.schemas.project import ProjectCreateRequest
 from backend.schemas.resume import ResumeDraftRequest, ResumeDraftSaveRequest, ResumeSuggestionRequest
-from backend.schemas.system_settings import LlmSettingsUpdate
+from backend.schemas.system_settings import LlmProfileCreate, LlmSettingsUpdate
 from backend.mcp_security import DesktopRuntimeTokenMiddleware, McpSecurityMiddleware
 from backend.mcp_server import create_bossflow_mcp
 from backend.services.automation_service import AutomationService
@@ -105,7 +105,15 @@ from backend.services.resume_parser_service import get_parse_status, start_parse
 from backend.services.resume_service import generate_resume_draft, generate_resume_suggestions, list_resume_items, read_resume_draft, read_resume_suggestion, save_resume_draft
 from backend.services.search_filter_service import search_filter_options
 from backend.services.task_service import TaskManager
-from backend.services.system_settings_service import llm_settings_status, reveal_llm_api_key, save_llm_settings, test_llm_connection
+from backend.services.system_settings_service import (
+    activate_llm_profile,
+    create_llm_profile,
+    delete_llm_profile,
+    llm_settings_status,
+    reveal_llm_api_key,
+    save_llm_settings,
+    test_llm_connection,
+)
 from backend.services.workspace_service import project_from_source_key, project_workspace
 from crawler.boss import load_config
 
@@ -192,23 +200,61 @@ def get_llm_settings():
 @app.put("/api/system/llm-settings")
 def update_llm_settings(payload: LlmSettingsUpdate):
     try:
-        return save_llm_settings(payload.apiKey, payload.apiBase, payload.model)
+        return save_llm_settings(
+            payload.apiKey,
+            payload.apiBase,
+            payload.model,
+            profile_id=payload.profileId,
+            name=payload.name,
+            activate=payload.activate,
+        )
     except ValueError as error:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
+@app.post("/api/system/llm-settings/profiles")
+def add_llm_profile(payload: LlmProfileCreate):
+    try:
+        return create_llm_profile(
+            payload.name,
+            payload.apiKey,
+            payload.apiBase,
+            payload.model,
+            activate=payload.activate,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/api/system/llm-settings/profiles/{profile_id}/activate")
+def switch_llm_profile(profile_id: str):
+    try:
+        return activate_llm_profile(profile_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.delete("/api/system/llm-settings/profiles/{profile_id}")
+def remove_llm_profile(profile_id: str):
+    try:
+        return delete_llm_profile(profile_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
 @app.get("/api/system/llm-settings/api-key")
-def get_llm_api_key():
-    return {"apiKey": reveal_llm_api_key()}
+def get_llm_api_key(profileId: Optional[str] = None):
+    try:
+        return {"apiKey": reveal_llm_api_key(profileId)}
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 @app.post("/api/system/llm-settings/test")
 def test_llm_settings(payload: LlmSettingsUpdate):
     try:
-        return test_llm_connection(payload.apiKey, payload.apiBase, payload.model)
+        return test_llm_connection(payload.apiKey, payload.apiBase, payload.model, profile_id=payload.profileId)
     except ValueError as error:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 

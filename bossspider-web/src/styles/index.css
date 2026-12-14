@@ -506,6 +506,51 @@
 .settings-status--success { background: var(--status-confirmed-surface) !important; color: var(--status-confirmed) !important; border-color: color-mix(in srgb, var(--status-confirmed) 30%, var(--border-subtle)) !important; }
 .settings-status--pending { background: var(--status-pending-surface) !important; color: var(--status-pending) !important; border-color: color-mix(in srgb, var(--status-pending) 30%, var(--border-subtle)) !important; }
 
+/* Multi-profile LLM settings cards, quick switcher, and editor. */
+.llm-active-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.llm-active-bar > .settings-status { flex: 1 1 18rem; min-width: 0; }
+.llm-active-switcher { display: flex; flex: 0 1 22rem; min-width: min(17rem, 100%); align-items: center; gap: .55rem; }
+.llm-active-switcher > span { flex: none; color: var(--text-secondary); font-size: .66rem; font-weight: 680; white-space: nowrap; }
+.llm-active-switcher > .compact-select { flex: 1; min-width: 0; }
+.llm-profile-list { display: grid; gap: .48rem; }
+.llm-profile-card { display: flex; align-items: center; justify-content: space-between; gap: .85rem; cursor: pointer; border: 1px solid var(--border-subtle); border-radius: .56rem; background: var(--surface-subtle); padding: .68rem .78rem; transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease; }
+.llm-profile-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.llm-profile-card.is-active { border-color: color-mix(in srgb, var(--status-confirmed) 38%, var(--border-subtle)); background: color-mix(in srgb, var(--status-confirmed-surface) 45%, var(--surface-panel)); }
+.llm-profile-card.is-editing { border-color: color-mix(in srgb, var(--action-primary) 55%, var(--border-subtle)); box-shadow: inset 3px 0 0 var(--action-primary); }
+.llm-profile-card__main { min-width: 0; flex: 1; }
+.llm-profile-card__title { display: flex; flex-wrap: wrap; align-items: center; gap: .42rem; }
+.llm-profile-card__title strong { overflow: hidden; color: var(--text-primary); font-size: .74rem; font-weight: 680; text-overflow: ellipsis; white-space: nowrap; }
+.llm-profile-badge { flex: none; border-radius: 999px; padding: .16rem .42rem; font-size: .56rem; font-weight: 700; }
+.llm-profile-badge.is-active { background: var(--status-confirmed-surface); color: var(--status-confirmed); }
+.llm-profile-badge.is-editing { background: var(--surface-selected); color: var(--action-primary); }
+.llm-profile-card__main p { margin-top: .18rem; overflow: hidden; color: var(--text-secondary); font-size: .64rem; text-overflow: ellipsis; white-space: nowrap; }
+.llm-profile-card__main code { color: var(--text-muted); font-size: .62rem; }
+.llm-profile-card__main small { display: block; margin-top: .14rem; color: var(--text-muted); font-size: .58rem; font-variant-numeric: tabular-nums; }
+.llm-profile-card__actions { display: flex; flex: none; align-items: center; gap: .3rem; }
+.llm-profile-use-button { display: inline-flex; align-items: center; gap: .26rem; border: 1px solid color-mix(in srgb, var(--action-primary) 42%, var(--border-subtle)); border-radius: .42rem; background: var(--surface-selected); padding: .32rem .54rem; color: var(--action-primary); font-size: .62rem; font-weight: 680; }
+.llm-profile-use-button:hover:not(:disabled) { border-color: var(--action-primary); background: color-mix(in srgb, var(--action-primary) 16%, var(--surface-panel)); }
+.llm-profile-use-button:disabled { cursor: wait; opacity: .55; }
+.llm-profile-icon-button { display: inline-flex; width: 1.8rem; height: 1.8rem; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: .4rem; color: var(--text-muted); }
+.llm-profile-icon-button:hover:not(:disabled) { border-color: var(--border-subtle); background: var(--surface-panel); color: var(--action-primary); }
+.llm-profile-icon-button.is-danger:hover:not(:disabled) { color: var(--status-blocked); }
+.llm-profile-icon-button:disabled { cursor: not-allowed; opacity: .45; }
+.llm-editor-panel { display: grid; gap: .9rem; border: 1px solid var(--border-subtle); border-radius: .58rem; background: var(--surface-subtle); padding: .95rem; }
+.llm-editor-panel__header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border-subtle); padding-bottom: .58rem; }
+.llm-editor-panel__header strong { color: var(--text-primary); font-size: .75rem; font-weight: 680; }
+.llm-preset-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.llm-preset-bar > span { color: var(--text-muted); font-size: .62rem; font-weight: 650; }
+.llm-preset-bar > div { display: flex; flex-wrap: wrap; gap: .35rem; }
+.llm-preset-bar button { border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--surface-panel); padding: .24rem .56rem; color: var(--text-secondary); font-size: .61rem; font-weight: 600; }
+.llm-preset-bar button:hover { border-color: var(--border-strong); background: var(--surface-hover); color: var(--text-primary); }
+.llm-preset-bar button.is-selected { border-color: color-mix(in srgb, var(--action-primary) 48%, var(--border-subtle)); background: var(--surface-selected); color: var(--action-primary); }
+.llm-settings-input { width: 100%; border: 1px solid var(--border-input); border-radius: .46rem; background: var(--surface-input); padding: .5rem .68rem; color: var(--text-primary); font-size: .78rem; outline: none; }
+.llm-settings-input::placeholder { color: var(--text-muted); }
+.llm-settings-input:focus { border-color: var(--action-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--action-primary) 12%, transparent); }
+.llm-settings-key-button { display: inline-flex; flex: none; align-items: center; gap: .35rem; border: 1px solid var(--border-input); border-radius: .46rem; background: var(--surface-panel); padding: .5rem .72rem; color: var(--text-secondary); font-size: .75rem; font-weight: 560; }
+.llm-settings-key-button:hover { border-color: var(--border-strong); background: var(--surface-hover); color: var(--text-primary); }
+.llm-activate-toggle { display: inline-flex; width: fit-content; cursor: pointer; align-items: center; gap: .48rem; color: var(--text-secondary); font-size: .72rem; user-select: none; }
+.llm-activate-toggle input { width: .92rem; height: .92rem; accent-color: var(--action-primary); }
+
 /* Automation settings keep setup compact while making queue behavior explicit. */
 .automation-queue-summary { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: .55rem; border: 1px solid color-mix(in srgb, var(--status-info) 24%, var(--border-subtle)); border-radius: .58rem; background: var(--status-info-surface); padding: .7rem .8rem; }
 .automation-queue-summary > span { display: inline-flex; align-items: center; gap: .38rem; color: var(--status-info); font-size: .68rem; font-weight: 700; }

@@ -1,6 +1,7 @@
 .env
 *.env
 .env.*
+.llm-profiles.json
 cv.md
 profile.yml
 profile.yaml

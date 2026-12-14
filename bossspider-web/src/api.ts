@@ -136,18 +136,56 @@ export const bossApi = {
     return request<LlmSettingsStatus>('/api/system/llm-settings');
   },
 
-  saveLlmSettings(body: { apiKey: string; apiBase: string; model: string }) {
+  saveLlmSettings(body: {
+    profileId?: string;
+    name?: string;
+    apiKey: string;
+    apiBase: string;
+    model: string;
+    activate?: boolean;
+  }) {
     return request<LlmSettingsStatus>('/api/system/llm-settings', {
       method: 'PUT',
       body: JSON.stringify(body),
     });
   },
 
-  revealLlmApiKey() {
-    return request<{ apiKey: string }>('/api/system/llm-settings/api-key');
+  createLlmProfile(body: {
+    name: string;
+    apiKey: string;
+    apiBase: string;
+    model: string;
+    activate?: boolean;
+  }) {
+    return request<LlmSettingsStatus>('/api/system/llm-settings/profiles', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 
-  testLlmSettings(body: { apiKey: string; apiBase: string; model: string }) {
+  activateLlmProfile(profileId: string) {
+    return request<LlmSettingsStatus>(`/api/system/llm-settings/profiles/${encodeURIComponent(profileId)}/activate`, {
+      method: 'POST',
+    });
+  },
+
+  deleteLlmProfile(profileId: string) {
+    return request<LlmSettingsStatus>(`/api/system/llm-settings/profiles/${encodeURIComponent(profileId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  revealLlmApiKey(profileId?: string) {
+    const query = profileId ? `?profileId=${encodeURIComponent(profileId)}` : '';
+    return request<{ apiKey: string }>(`/api/system/llm-settings/api-key${query}`);
+  },
+
+  testLlmSettings(body: {
+    profileId?: string;
+    apiKey: string;
+    apiBase: string;
+    model: string;
+  }) {
     return request<{ ok: string; model: string }>('/api/system/llm-settings/test', {
       method: 'POST',
       body: JSON.stringify(body),
