@@ -50,6 +50,11 @@ projects/*/workspace/
 release/
 desktop/node_modules/
 .venv-release/
+.venv-train/
+unsloth_compiled_cache/
+training/datasets/
+training/outputs/
+training/models/
 
 image/backup_original/
 image/xiaohongshu_cards/

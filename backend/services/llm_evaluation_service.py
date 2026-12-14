@@ -333,6 +333,43 @@ profile.yml：
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def _is_local_small_model(purpose: str = "writing") -> bool:
+    _, api_base, model = _llm_config(purpose=purpose)
+    model_lower = str(model or "").strip().lower()
+    base_lower = str(api_base or "").strip().lower()
+    if "bossflow-local" in model_lower or "bossflow_local" in model_lower:
+        return True
+    is_local_host = any(host in base_lower for host in ("127.0.0.1:11434", "localhost:11434", "0.0.0.0:11434"))
+    if is_local_host and any(tag in model_lower for tag in ("bossflow", "local", "3b", "1.7b", "1.5b")):
+        return True
+    return False
+
+
+def _compact_local_jd_extract_messages(job: dict[str, Any]) -> list[dict[str, str]]:
+    from training.prompts import build_jd_extract_messages
+
+    cv_text = _read_text(CV_PATH, 3200)
+    catalog = read_capability_catalog(
+        context=" ".join(
+            str(value or "")
+            for value in (job.get("title"), job.get("desc"), *(job.get("cats") or []))
+        )
+    )
+    messages, _ = build_jd_extract_messages(job, cv_text, catalog=catalog)
+    return messages
+
+
+def _compact_local_structured_eval_messages(
+    job: dict[str, Any],
+    extracted_requirements: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    from training.prompts import build_structured_eval_messages
+
+    cv_text = _read_text(CV_PATH, 2600)
+    messages, _ = build_structured_eval_messages(job, cv_text, extracted_requirements)
+    return messages
+
+
 def _call_llm(
     messages: list[dict[str, str]],
     *,
@@ -400,6 +437,8 @@ def _decode_requirement_payload(raw: str) -> list[Any] | None:
     raw = raw.strip()
     raw = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
     raw = re.sub(r"\s*```$", "", raw)
+    raw = re.sub(r"^---[A-Z0-9_]+---\s*", "", raw)
+    raw = re.sub(r"\s*---[A-Z0-9_]+---\s*$", "", raw)
     candidates = [raw]
     repaired = re.sub(r",\s*([}\]])", r"\1", raw)
     if repaired != raw:
@@ -413,6 +452,26 @@ def _decode_requirement_payload(raw: str) -> list[Any] | None:
             payload = payload.get("requirements")
         if isinstance(payload, list):
             return payload
+    # Salvage completed leading objects if max_tokens truncated the final element
+    start = raw.find("[")
+    if start >= 0:
+        decoder = json.JSONDecoder()
+        idx = start + 1
+        salvaged: list[Any] = []
+        while idx < len(raw):
+            while idx < len(raw) and raw[idx] in " \t\r\n,":
+                idx += 1
+            if idx >= len(raw) or raw[idx] == "]":
+                break
+            try:
+                obj, next_idx = decoder.raw_decode(raw, idx)
+            except json.JSONDecodeError:
+                break
+            if isinstance(obj, dict):
+                salvaged.append(obj)
+            idx = next_idx
+        if salvaged:
+            return salvaged
     return None
 
 
@@ -696,17 +755,157 @@ def _strip_requirement_assessment_block(text: str) -> str:
     ).rstrip() + "\n"
 
 
+def _extract_structured_eval_json(text: str) -> dict[str, Any] | None:
+    """Detect and decode a compact structured diagnostic JSON output from a local small model."""
+    stripped = str(text or "").strip()
+    if not stripped:
+        return None
+    marker_match = re.search(
+        r"---BOSSFLOW_STRUCTURED_EVAL---\s*([\s\S]*?)(?:---END_STRUCTURED_EVAL---|$)",
+        stripped,
+    )
+    candidate = marker_match.group(1).strip() if marker_match else stripped
+    candidate = re.sub(r"^```(?:json)?\s*|\s*```$", "", candidate, flags=re.IGNORECASE).strip()
+    if not candidate.startswith("{"):
+        return None
+    try:
+        payload = json.loads(candidate)
+    except json.JSONDecodeError:
+        repaired = re.sub(r",\s*([}\]])", r"\1", candidate)
+        try:
+            payload = json.loads(repaired)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(payload, dict):
+        return None
+    if not any(key in payload for key in ("matchedEvidence", "gapsAndRisks", "greetings", "coreDuties")):
+        return None
+    return payload
+
+
+def render_structured_eval_to_markdown(job: dict[str, Any], payload: dict[str, Any]) -> str:
+    """Render a small-model structured diagnostic JSON into BossFlow's standard A-G report + SUMMARY."""
+    company = str(job.get("company") or "-")
+    title = str(job.get("title") or "-")
+    city = str(job.get("city") or "-")
+    salary = str(job.get("salary") or "-")
+    url = str(job.get("url") or "-")
+
+    duties = [str(x).strip() for x in (payload.get("coreDuties") or []) if str(x).strip()]
+    thresholds = [str(x).strip() for x in (payload.get("hardThresholds") or []) if str(x).strip()]
+    matches = [x for x in (payload.get("matchedEvidence") or []) if isinstance(x, dict)]
+    gaps = [str(x).strip() for x in (payload.get("gapsAndRisks") or []) if str(x).strip()]
+    tips = [str(x).strip() for x in (payload.get("resumeTips") or []) if str(x).strip()]
+    greetings = [str(x).strip().replace("\n", " ")[:80] for x in (payload.get("greetings") or []) if str(x).strip()]
+    while len(greetings) < 2:
+        greetings.append(f"您好，看到贵司在招{title}，我的相关项目经历与岗位需求较为契合，期待进一步沟通。")
+
+    try:
+        score = round(max(1.0, min(5.0, float(payload.get("score", 3.2)))), 1)
+    except (TypeError, ValueError):
+        score = 3.2
+    allowed_fits = {"High Fit", "Worth Reviewing", "Weak Match", "Skip Unless Strategic"}
+    fit_level = str(payload.get("fitLevel") or "").strip()
+    if fit_level not in allowed_fits:
+        fit_level = (
+            "High Fit" if score >= 4.2
+            else "Worth Reviewing" if score >= 3.4
+            else "Weak Match" if score >= 2.6
+            else "Skip Unless Strategic"
+        )
+    jd_clarity = normalize_jd_arity_clarity(payload.get("jdClarity"), "mixed")
+    recommendation = str(payload.get("recommendation") or "建议结合能力缺口核对后再决定是否沟通。").strip()
+    greeting_ready = "yes" if str(payload.get("greetingReady") or "").strip().lower() in {"yes", "true", "1"} else "no"
+    next_action = str(payload.get("nextAction") or recommendation).strip()
+    rationale = str(payload.get("scoreReason") or recommendation).strip()
+
+    lines = [
+        "# 岗位精评估",
+        "",
+        "## A. 岗位摘要",
+        f"- **公司 / 岗位**：{company} · {title}（{city}｜{salary}）",
+        f"- **岗位链接**：{url}",
+        f"- **核心职责**：{'；'.join(duties) if duties else '见下方提取清单'}",
+        f"- **硬性要求**：{'；'.join(thresholds) if thresholds else '见下方提取清单'}",
+    ]
+    if jd_clarity == "vague":
+        lines.append("- **JD 清晰度提示**：原始 JD 描述较简略/模糊，建议沟通时重点确认具体负责模块与考核指标。")
+
+    lines.extend(["", "## B. 简历匹配证据", "| JD 职责或要求 | 简历对应证据 | 证据强度 |", "| --- | --- | --- |"])
+    if matches:
+        for row in matches[:12]:
+            req = str(row.get("requirement") or "-").replace("|", "｜")
+            raw_ev = row.get("evidence")
+            if isinstance(raw_ev, list):
+                ev_str = "；".join(str(x).strip() for x in raw_ev if str(x).strip()) or "当前材料未找到直接证据"
+            else:
+                ev_str = str(raw_ev or "当前材料未找到直接证据").strip()
+            ev = ev_str.replace("|", "｜")
+            strength = str(row.get("strength") or "待确认").replace("|", "｜")
+            lines.append(f"| {req} | {ev} | {strength} |")
+    else:
+        lines.append("| 暂无直接命中项 | 建议先在能力档案中补充或确认经历证据 | 待确认 |")
+
+    lines.extend(["", "## C. 缺口和风险"])
+    if gaps:
+        lines.extend(f"- {gap}" for gap in gaps[:8])
+    else:
+        lines.append("- 暂未发现明显硬性阻断项，建议核对具体项目深度。")
+
+    lines.extend([
+        "",
+        "## D. 是否值得继续",
+        f"- **综合评分**：**{score:.1f} / 5.0**（{fit_level}）",
+        f"- **判断依据**：{rationale}",
+        "",
+        "## E. 定制简历建议",
+    ])
+    if tips:
+        lines.extend(f"- {tip}" for tip in tips[:8])
+    else:
+        lines.append("- 将与岗位核心职责最相关的真实项目经历前置，补充可核验的交付结果。")
+
+    lines.extend([
+        "",
+        "## F. Boss 打招呼草稿",
+        "### 话术 1（突出最强项目或业务匹配点）",
+        f"> {greetings[0]}",
+        "### 话术 2（突出技能组合或岗位兴趣）",
+        f"> {greetings[1]}",
+        "",
+        "## G. 下一步动作",
+        f"- {next_action}",
+        "",
+        "---BOSSSPIDER_LLM_SUMMARY---",
+        f"SCORE: {score:.1f}",
+        f"FIT_LEVEL: {fit_level}",
+        f"JD_CLARITY: {jd_clarity}",
+        f"RECOMMENDATION: {recommendation}",
+        f"GREETING_READY: {greeting_ready}",
+        "---END_SUMMARY---",
+    ])
+    return "\n".join(lines) + "\n"
+
+
 def llm_evaluate_pipeline_item(source_key: str) -> dict[str, Any]:
     item, job = _load_pipeline_job(source_key)
     structure_info = annotate_jd_sections(job.get("desc") or "")
     requirement_assessment: list[dict[str, Any]] = []
     report_text = ""
 
-    if has_dedicated_extraction_profile():
+    local_extract = _is_local_small_model("extraction")
+    local_writing = _is_local_small_model("writing")
+
+    if has_dedicated_extraction_profile() or local_writing:
         try:
+            extract_msgs = (
+                _compact_local_jd_extract_messages(job)
+                if local_extract
+                else _structured_requirement_messages(job)
+            )
             dedicated_raw = _call_llm(
-                _structured_requirement_messages(job),
-                max_tokens=6000,
+                extract_msgs,
+                max_tokens=4500 if local_extract else 6000,
                 temperature=0.05,
                 purpose="extraction",
             )
@@ -715,14 +914,37 @@ def llm_evaluate_pipeline_item(source_key: str) -> dict[str, Any]:
             requirement_assessment = []
 
         if requirement_assessment:
+            writing_msgs = (
+                _compact_local_structured_eval_messages(job, requirement_assessment)
+                if local_writing
+                else _narrative_only_prompt(job, item, requirement_assessment)
+            )
             report_text = _call_llm(
-                _narrative_only_prompt(job, item, requirement_assessment),
+                writing_msgs,
+                max_tokens=2200 if local_writing else 5000,
+                temperature=0.1 if local_writing else 0.25,
                 purpose="writing",
             )
 
     if not report_text:
-        report_text = _call_llm(_prompt(job, item), purpose="writing")
-        requirement_assessment = _parse_requirement_assessment(report_text)
+        if local_writing:
+            report_text = _call_llm(
+                _compact_local_structured_eval_messages(job, requirement_assessment),
+                max_tokens=2200,
+                temperature=0.1,
+                purpose="writing",
+            )
+        else:
+            report_text = _call_llm(_prompt(job, item), purpose="writing")
+            requirement_assessment = _parse_requirement_assessment(report_text)
+
+    structured_eval = _extract_structured_eval_json(report_text)
+    if structured_eval is not None:
+        if not requirement_assessment and isinstance(structured_eval.get("requirements"), list):
+            requirement_assessment = _parse_requirement_assessment(
+                json.dumps(structured_eval["requirements"], ensure_ascii=False)
+            )
+        report_text = render_structured_eval_to_markdown(job, structured_eval)
 
     summary = _parse_summary(report_text)
     if not summary.get("jdClarity"):
