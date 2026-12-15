@@ -376,6 +376,7 @@ class BossCrawler:
         self._keyword_done_cb = None
         self._crawl_started_cb = None
         self._auth_failed_cb = None
+        self._job_ready_cb = None
         self._headless_requested = False
         self._partial_file = Path(partial_file) if partial_file else Path('crawl_partial.json')
         self._partial_results = []  # 已完成关键词的标准化结果
@@ -423,6 +424,49 @@ class BossCrawler:
         payload = index or {}
         self._existing_jobs_by_encrypt_id = dict(payload.get('by_encrypt_id') or {})
         self._existing_jobs_by_key = dict(payload.get('by_job_key') or {})
+
+    def register_persisted_job(self, encrypt_job_id: str, job_key: str, row_id: int):
+        """Update in-memory DB index immediately after streaming upsert so later keywords skip detail fetches."""
+        if not row_id or int(row_id) <= 0:
+            return
+        eid = str(encrypt_job_id or '').strip()
+        jkey = str(job_key or '').strip()
+        if eid:
+            self._existing_jobs_by_encrypt_id[eid] = int(row_id)
+        if jkey:
+            self._existing_jobs_by_key[jkey] = int(row_id)
+
+    @staticmethod
+    def _standardize_raw_entry(job: dict) -> dict:
+        city = job.get('city', '')
+        desc = job.get('full_desc', '') or job.get('skills', '')
+        return {
+            'title': job.get('job_name', ''),
+            'company': job.get('company', ''),
+            'city': city,
+            'salary': job.get('salary', ''),
+            'exp': job.get('experience', ''),
+            'edu': job.get('degree', ''),
+            'desc': desc,
+            'url': job.get('url', ''),
+            'security_id': job.get('security_id', ''),
+            'encrypt_job_id': job.get('encrypt_job_id', ''),
+            '_source': 'boss',
+            '_detail_complete': bool(str(job.get('full_desc') or '').strip()),
+        }
+
+    def _emit_job_ready(self, job: dict):
+        if job.get('_emitted'):
+            return
+        standardized = self._standardize_raw_entry(job)
+        if self._stopped and not has_complete_job_detail(standardized):
+            return
+        job['_emitted'] = True
+        if self._job_ready_cb:
+            try:
+                self._job_ready_cb(standardized)
+            except Exception as exc:
+                logger.warning(f'增量入库回调异常: {exc}')
 
     @property
     def seen_existing_job_ids(self) -> set[int]:
@@ -754,6 +798,7 @@ class BossCrawler:
             return []
 
         kw_before = len(self.all_jobs)
+        kw_collected_keys = []
         city_items = list(cities.items())
         random.shuffle(city_items)
 
@@ -796,10 +841,35 @@ class BossCrawler:
                 except Exception:
                     pass
 
+            # 每完成一个城市滚动后立即获取该批次新岗位详情并流式入库，无需等全部城市滚完
+            city_unprocessed = {k for k in self.all_jobs if k not in self._processed_keys}
+            if city_unprocessed:
+                city_new_keys = set()
+                city_reused = 0
+                for key in city_unprocessed:
+                    existing_id = self._existing_db_id(self.all_jobs[key])
+                    if existing_id:
+                        self._seen_existing_job_ids.add(existing_id)
+                        city_reused += 1
+                    else:
+                        city_new_keys.add(key)
+                self._discovered_job_count += len(city_unprocessed)
+                if city_reused:
+                    print(f'  [FAST] 已识别已有岗位 {city_reused} 条，刷新时间并跳过详情获取')
+                if city_new_keys:
+                    self._fetch_keyword_details(city_new_keys)
+                    for key in city_new_keys:
+                        if key in self.all_jobs:
+                            self._emit_job_ready(self.all_jobs[key])
+                self._processed_keys.update(city_unprocessed)
+                for key in city_new_keys:
+                    if key in self.all_jobs:
+                        kw_collected_keys.append(key)
+
             if not self._stopped and city_i < len(city_items) - 1:
                 random_delay(CITY_REST_MIN, CITY_REST_MAX)
 
-        # 已入库岗位只刷新观察时间，不再重复打开详情页。
+        # 兜底处理非城市循环预注入或剩余的未处理岗位（兼容单元测试空 cities 场景）
         kw_discovered_keys = {k for k in self.all_jobs if k not in self._processed_keys}
         kw_new_keys = set()
         reused_count = 0
@@ -816,28 +886,17 @@ class BossCrawler:
             print(f'  [FAST] 已识别已有岗位 {reused_count} 条，刷新时间并跳过详情获取')
         if kw_new_keys:
             self._fetch_keyword_details(kw_new_keys)
+            for key in kw_new_keys:
+                if key in self.all_jobs:
+                    self._emit_job_ready(self.all_jobs[key])
+                    kw_collected_keys.append(key)
         self._processed_keys.update(kw_discovered_keys)
 
         # 标准化
         results = []
-        for key in kw_new_keys:
+        for key in dict.fromkeys(kw_collected_keys):
             if key in self.all_jobs:
-                job = self.all_jobs[key]
-                city = job.get('city', '')
-                desc = job.get('full_desc', '') or job.get('skills', '')
-                results.append({
-                    'title': job.get('job_name', ''),
-                    'company': job.get('company', ''),
-                    'city': city,
-                    'salary': job.get('salary', ''),
-                    'exp': job.get('experience', ''),
-                    'edu': job.get('degree', ''),
-                    'desc': desc,
-                    'url': job.get('url', ''),
-                    'security_id': job.get('security_id', ''),
-                    '_source': 'boss',
-                    '_detail_complete': bool(str(job.get('full_desc') or '').strip()),
-                })
+                results.append(self._standardize_raw_entry(self.all_jobs[key]))
 
         kw_raw = len(self.all_jobs) - kw_before
         logger.info(f'关键词 [{keyword}] 完成: 原始 {kw_raw} 条 → 标准化 {len(results)} 条')
@@ -934,6 +993,7 @@ class BossCrawler:
                     consecutive_fail += 1
                 else:
                     consecutive_fail = 0
+                    self._emit_job_ready(job)
 
                 if not self._stopped and consecutive_fail >= 5:
                     print(f'  [WARN] 连续 {consecutive_fail} 次失败，休息 10s...')
@@ -1166,6 +1226,10 @@ class BossCrawler:
     def set_auth_failed_callback(self, cb):
         """Called when the live BOSS authentication check fails."""
         self._auth_failed_cb = cb
+
+    def set_job_ready_callback(self, cb):
+        """Called immediately when a single job's detail is ready for streaming DB upsert."""
+        self._job_ready_cb = cb
 
 
 # ==================== CLI ====================

@@ -305,6 +305,25 @@ export function PersonalResume({
     }
   };
 
+  const reuseFromSiblingProject = async (sourceProject: string) => {
+    if (!confirmDiscard()) return;
+    setLoading(true);
+    setError('');
+    setMessage('');
+    try {
+      const reused = await bossApi.reuseSiblingCv(project, sourceProject);
+      setCvDocument(reused);
+      setContent(reused.content);
+      setSavedContent(reused.content);
+      setActivePath(reused.path);
+      setMessage(`已从求职目标「${sourceProject}」复制个人简历到当前目标`);
+    } catch (reuseError) {
+      setError(`复用简历失败：${(reuseError as Error).message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const createFromTemplate = async () => {
     if (!confirmDiscard()) return;
     setLoading(true);
@@ -530,6 +549,16 @@ export function PersonalResume({
                   {parseStatus === 'processing' ? <Loader2 size={13} className="animate-spin" /> : <FileInput size={13} />}
                   {parseStatus === 'processing' ? t('personalResume.parsePdf.parsing') : t('personalResume.import')}
                 </button>
+                {(!cvDocument?.exists || cvDocument?.isEmpty) && cvDocument?.fallbackProject && (
+                  <button
+                    onClick={() => void reuseFromSiblingProject(cvDocument.fallbackProject!)}
+                    disabled={loading}
+                    className="inline-flex items-center gap-2 rounded border border-indigo-700 bg-indigo-950/30 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-950/50 disabled:opacity-50"
+                  >
+                    <Sparkles size={13} />
+                    复用「{cvDocument.fallbackProject}」简历
+                  </button>
+                )}
                 {!cvDocument?.exists && cvDocument?.canCreateFromTemplate && (
                   <button
                     onClick={() => void createFromTemplate()}

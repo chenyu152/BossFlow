@@ -35,6 +35,9 @@ import type {
   MockInterviewSessionResponse,
   MockInterviewSessionsResponse,
   MockInterviewStoryDraftResponse,
+  MemoryNoteKind,
+  MemoryNoteMutationResponse,
+  MemoryNotesResponse,
   Job,
   JobLiveStatusUpdateRequest,
   JobsResponse,
@@ -227,6 +230,12 @@ export const bossApi = {
 
   createCvFromTemplate(project: string) {
     return request<CvStatusResponse>(`/api/cv/from-template?project=${encodeURIComponent(project)}`, { method: 'POST' });
+  },
+
+  reuseSiblingCv(project: string, sourceProject = '') {
+    const params = new URLSearchParams({ project });
+    if (sourceProject) params.set('sourceProject', sourceProject);
+    return request<CvDocumentResponse>(`/api/cv/reuse-sibling?${params.toString()}`, { method: 'POST' });
   },
 
   getCvDocument(project: string) {
@@ -762,6 +771,69 @@ export const bossApi = {
         body: JSON.stringify({ project, candidateIds }),
       },
     );
+  },
+
+  getMemoryNotes(project = '') {
+    const query = project ? `?project=${encodeURIComponent(project)}` : '';
+    return request<MemoryNotesResponse>(`/api/memory/notes${query}`);
+  },
+
+  saveMemorySettings(vaultDir: string, project = '') {
+    const query = project ? `?project=${encodeURIComponent(project)}` : '';
+    return request<MemoryNotesResponse>(`/api/memory/settings${query}`, {
+      method: 'PUT',
+      body: JSON.stringify({ vaultDir }),
+    });
+  },
+
+  createMemoryNote(body: {
+    project?: string;
+    title?: string;
+    body: string;
+    kind?: MemoryNoteKind;
+    company?: string;
+    role?: string;
+    tags?: string[];
+    capabilities?: string[];
+    autoExtract?: boolean;
+  }) {
+    return request<MemoryNoteMutationResponse>('/api/memory/notes', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateMemoryNote(
+    noteId: string,
+    body: {
+      project?: string;
+      title?: string;
+      body?: string;
+      kind?: MemoryNoteKind;
+      company?: string;
+      role?: string;
+      tags?: string[];
+      capabilities?: string[];
+    },
+  ) {
+    return request<MemoryNoteMutationResponse>(`/api/memory/notes/${encodeURIComponent(noteId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteMemoryNote(noteId: string, project = '') {
+    const query = project ? `?project=${encodeURIComponent(project)}` : '';
+    return request<MemoryNoteMutationResponse>(`/api/memory/notes/${encodeURIComponent(noteId)}${query}`, {
+      method: 'DELETE',
+    });
+  },
+
+  extractMemoryIndex(noteId: string, project = '') {
+    const query = project ? `?project=${encodeURIComponent(project)}` : '';
+    return request<MemoryNoteMutationResponse>(`/api/memory/notes/${encodeURIComponent(noteId)}/extract${query}`, {
+      method: 'POST',
+    });
   },
 
   getTaskStatus() {

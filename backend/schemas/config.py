@@ -18,6 +18,7 @@ class ConfigUpdate(BaseModel):
     experienceGapYears: int = Field(default=1, ge=0, le=2)
     headlessMode: bool = True
     autoSqlite: bool = True
+    autoShortlist: bool = True
     catRulesText: str = "{}"
     scoringRulesText: str = "{}"
     relevanceText: str = ""

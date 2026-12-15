@@ -653,6 +653,19 @@ export default function App() {
                   onAddToPipeline={async (jobs, autoFineReview) => {
                     if (await boss.addJobsToPipeline(jobs.map((job) => job.id), autoFineReview)) navigateToTab('Pipeline');
                   }}
+                  onQuickAddToPipeline={(job, autoFineReview) => {
+                    void boss.addJobsToPipeline([job.id], autoFineReview);
+                  }}
+                  pipeline={boss.pipeline}
+                  onOpenPipelineItem={(sourceKey) => {
+                    setDashboardTargetRequestId((value) => value + 1);
+                    setSelectedPipelineKey(sourceKey);
+                    navigateToTab('Pipeline');
+                  }}
+                  autoShortlist={boss.config?.autoShortlist ?? true}
+                  onToggleAutoShortlist={(enabled) => {
+                    void boss.saveConfig({ autoShortlist: enabled });
+                  }}
                   accountActivityNewCount={accountActivityNewCount}
                 />
               )}
@@ -762,6 +775,7 @@ export default function App() {
               )}
               {activeTab === 'Story' && (
                 <Story
+                  project={boss.project}
                   onLoadStoryBank={boss.loadInterviewStoryBank}
                   onSaveStoryBank={boss.saveInterviewStoryBank}
                   onLoadStoryDrafts={boss.loadInterviewStoryDrafts}

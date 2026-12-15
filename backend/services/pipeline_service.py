@@ -513,6 +513,49 @@ def read_pipeline_report(source_key: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Pipeline item not found: {source_key}")
     report_path = _safe_report_path(str(item.get("reportPath") or ""))
     content = report_path.read_text(encoding="utf-8")
+    healed = False
+    if len(content.strip()) < 40:
+        json_path = report_path.with_suffix(".json")
+        if json_path.is_file():
+            try:
+                payload = json.loads(json_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                payload = {}
+            reqs = payload.get("requirementAssessment")
+            job_data = payload.get("job") or {
+                "company": item.get("company"),
+                "title": item.get("title"),
+                "city": item.get("city"),
+                "salary": item.get("salary"),
+                "url": item.get("url"),
+            }
+            if isinstance(reqs, list) and reqs:
+                from backend.services.llm_evaluation_service import (
+                    _parse_summary,
+                    synthesize_markdown_from_requirements,
+                )
+
+                content = synthesize_markdown_from_requirements(
+                    job_data,
+                    reqs,
+                    payload.get("summary") if isinstance(payload.get("summary"), dict) else None,
+                )
+                try:
+                    report_path.write_text(content, encoding="utf-8")
+                    healed_summary = _parse_summary(content)
+                    if item.get("llmScore") is None and healed_summary.get("score") is not None:
+                        update_pipeline_item_metadata(
+                            source_key,
+                            {
+                                "llmScore": healed_summary["score"],
+                                "llmFitLevel": healed_summary["fitLevel"],
+                                "llmRecommendation": healed_summary["recommendation"],
+                                "greetingReady": healed_summary["greetingReady"],
+                            },
+                        )
+                except OSError:
+                    pass
+                healed = True
     return {
         "ok": True,
         "sourceKey": source_key,
@@ -520,6 +563,7 @@ def read_pipeline_report(source_key: str) -> dict[str, Any]:
         "reportPath": str(report_path),
         "title": f"{item.get('company') or ''} - {item.get('title') or ''}".strip(" -"),
         "content": content,
+        "healedFromJson": healed,
     }
 
 

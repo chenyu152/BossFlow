@@ -675,25 +675,50 @@ export function Pipeline({
                 <div className="flex items-center gap-2">
                   <BookOpenText size={16} className="text-emerald-400" />
                   <h3 className="truncate text-base font-semibold text-zinc-100">{report.title || t('pipeline.report', { id: report.reportId })}</h3>
+                  {report.healedFromJson && (
+                    <span className="shrink-0 rounded border border-emerald-800/60 bg-emerald-950/30 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                      已从结构化记录自动恢复
+                    </span>
+                  )}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
                   {report.reportId && <span>{t('pipeline.report', { id: report.reportId })}</span>}
                   <span className="max-w-3xl truncate">{report.reportPath}</span>
                 </div>
               </div>
-              <button
-                onClick={closeReport}
-                className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 transition-colors"
-              >
-                <X size={16} />
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  onClick={() => {
+                    const key = report.sourceKey;
+                    closeReport();
+                    onLlmEvaluate(key);
+                  }}
+                  disabled={evaluatingSet.has(report.sourceKey)}
+                  className="inline-flex items-center gap-1.5 rounded border border-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100 disabled:opacity-50 transition-colors"
+                >
+                  <RefreshCw size={13} className={evaluatingSet.has(report.sourceKey) ? 'animate-spin' : ''} />
+                  重新生成精评
+                </button>
+                <button
+                  onClick={closeReport}
+                  className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 transition-colors"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
             <div className="overflow-auto px-8 py-6">
-              <article className="markdown-preview max-w-none text-sm leading-7">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {report.content}
-                </ReactMarkdown>
-              </article>
+              {report.content && report.content.trim() ? (
+                <article className="markdown-preview max-w-none text-sm leading-7">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {report.content}
+                  </ReactMarkdown>
+                </article>
+              ) : (
+                <div className="py-12 text-center text-sm text-zinc-500">
+                  当前报告正文为空，可点击右上角「重新生成精评」重新生成完整报告。
+                </div>
+              )}
             </div>
           </div>
         </div>

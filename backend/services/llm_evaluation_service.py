@@ -40,6 +40,15 @@ def _read_text(path: Path, limit: int | None = None) -> str:
     return text[:limit].rstrip() if limit and len(text) > limit else text
 
 
+def _read_cv_text(limit: int | None = None) -> str:
+    local = _read_text(CV_PATH, limit)
+    if local:
+        return local
+    from backend.services.cv_service import read_effective_cv
+    fallback_text, _ = read_effective_cv(CV_PATH, limit)
+    return fallback_text
+
+
 def _llm_config(purpose: str = "writing") -> tuple[str, str, str]:
     api_key, api_base, model = (
         resolve_extraction_llm_config()
@@ -113,7 +122,7 @@ def _job_text(job: dict[str, Any], *, annotated: bool = False) -> str:
 
 
 def _prompt(job: dict[str, Any], item: dict[str, Any]) -> list[dict[str, str]]:
-    cv_text = _read_text(CV_PATH, 12000)
+    cv_text = _read_cv_text(12000)
     profile_text = _read_text(PROFILE_PATH, 6000)
     pre_score = item.get("score")
     capability_catalog = read_capability_catalog(
@@ -263,7 +272,7 @@ def _narrative_only_prompt(
     extracted_requirements: list[dict[str, Any]],
 ) -> list[dict[str, str]]:
     """Build evaluation & greeting prompt when requirements were pre-extracted by the extraction model."""
-    cv_text = _read_text(CV_PATH, 12000)
+    cv_text = _read_cv_text(12000)
     profile_text = _read_text(PROFILE_PATH, 6000)
     pre_score = item.get("score")
     extracted_json = json.dumps(extracted_requirements, ensure_ascii=False, indent=2)
@@ -348,7 +357,7 @@ def _is_local_small_model(purpose: str = "writing") -> bool:
 def _compact_local_jd_extract_messages(job: dict[str, Any]) -> list[dict[str, str]]:
     from training.prompts import build_jd_extract_messages
 
-    cv_text = _read_text(CV_PATH, 3200)
+    cv_text = _read_cv_text(3200)
     catalog = read_capability_catalog(
         context=" ".join(
             str(value or "")
@@ -365,7 +374,7 @@ def _compact_local_structured_eval_messages(
 ) -> list[dict[str, str]]:
     from training.prompts import build_structured_eval_messages
 
-    cv_text = _read_text(CV_PATH, 2600)
+    cv_text = _read_cv_text(2600)
     messages, _ = build_structured_eval_messages(job, cv_text, extracted_requirements)
     return messages
 
@@ -663,7 +672,7 @@ def _repair_requirement_messages(
 
 def _structured_requirement_messages(job: dict[str, Any]) -> list[dict[str, str]]:
     """Ask for the machine-readable assessment without regenerating the report."""
-    cv_text = _read_text(CV_PATH, 12000)
+    cv_text = _read_cv_text(12000)
     profile_text = _read_text(PROFILE_PATH, 6000)
     capability_catalog = read_capability_catalog(
         context=" ".join(
@@ -887,6 +896,133 @@ def render_structured_eval_to_markdown(job: dict[str, Any], payload: dict[str, A
     return "\n".join(lines) + "\n"
 
 
+def synthesize_markdown_from_requirements(
+    job: dict[str, Any],
+    requirements: list[dict[str, Any]],
+    existing_summary: dict[str, Any] | None = None,
+) -> str:
+    """Synthesize a complete A-G evaluation report from extracted requirements when LLM omitted narrative."""
+    structure = annotate_jd_sections(job.get("desc") or "")
+    duties = [
+        str(r.get("label") or r.get("capabilityName") or "").strip()
+        for r in requirements
+        if isinstance(r, dict) and r.get("jdRole") == "responsibility"
+    ][:6]
+    thresholds = [
+        str(r.get("label") or r.get("capabilityName") or "").strip()
+        for r in requirements
+        if isinstance(r, dict) and r.get("jdRole") != "responsibility" and r.get("importance") == "required"
+    ][:6]
+
+    matched_rows: list[dict[str, Any]] = []
+    gaps: list[str] = []
+    supported_req = 0
+    partial_req = 0
+    required_total = 0
+
+    for r in requirements:
+        if not isinstance(r, dict):
+            continue
+        label = str(r.get("label") or r.get("capabilityName") or "-").strip()
+        status = str(r.get("coverageStatus") or "unknown")
+        imp = str(r.get("importance") or "required")
+        refs = [
+            str(ref.get("quote") or "").strip()
+            for ref in (r.get("candidateEvidenceRefs") or [])
+            if isinstance(ref, dict) and str(ref.get("quote") or "").strip()
+        ]
+        if imp == "required":
+            required_total += 1
+        if status == "supported":
+            supported_req += 1 if imp == "required" else 0
+            matched_rows.append({"requirement": label, "evidence": refs or "简历已包含直接对应证据", "strength": "直接匹配"})
+        elif status == "partial" or refs:
+            partial_req += 1 if imp == "required" else 0
+            matched_rows.append({"requirement": label, "evidence": refs or str(r.get("rationale") or "存在相近经历，待补充细节"), "strength": "部分相关"})
+        else:
+            rationale = str(r.get("rationale") or "当前材料中未找到直接证据，需在能力档案确认").strip()
+            if imp == "required":
+                gaps.append(f"【核心待确认】{label}（{rationale}）")
+            else:
+                gaps.append(f"【加分项待确认】{label}")
+
+    denom = max(1, required_total)
+    ratio = (supported_req + 0.55 * partial_req) / denom
+    computed_score = round(max(1.5, min(4.8, 1.8 + ratio * 3.0)), 1)
+    score = (
+        float(existing_summary["score"])
+        if existing_summary and existing_summary.get("score") is not None
+        else computed_score
+    )
+    fit_level = (
+        str(existing_summary.get("fitLevel") or "").strip()
+        if existing_summary and existing_summary.get("fitLevel")
+        else (
+            "High Fit" if score >= 4.2
+            else "Worth Reviewing" if score >= 3.3
+            else "Weak Match" if score >= 2.5
+            else "Skip Unless Strategic"
+        )
+    )
+    jd_clarity = (
+        str(existing_summary.get("jdClarity") or "").strip()
+        if existing_summary and existing_summary.get("jdClarity")
+        else structure["jdClarity"]
+    )
+    title = str(job.get("title") or "该岗位").strip()
+    company = str(job.get("company") or "贵司").strip()
+    top_skills = [
+        str(r.get("capabilityName") or r.get("label") or "").strip()
+        for r in requirements
+        if isinstance(r, dict) and r.get("coverageStatus") in {"supported", "partial"}
+    ][:3]
+    skill_phrase = "、".join(s for s in top_skills if s)[:28]
+
+    if skill_phrase:
+        g1 = f"您好，看到{company}在招{title}，我在{skill_phrase}方向有实际项目落地经验，与岗位职责很契合，期待进一步沟通。"[:80]
+    else:
+        g1 = f"您好，关注到{company}的{title}岗位，我的过往项目方向与贵司核心业务职责较为契合，希望能进一步交流。"[:80]
+    g2 = f"您好，我对贵司{title}方向很感兴趣，已详细阅读岗位职责要求，期待有机会沟通具体业务场景与匹配细节。"[:80]
+
+    tips = [
+        "在「能力档案」中优先确认核心待核验要求，避免把未写入简历的真实经历遗漏为缺口。",
+        "针对核心职责将最相关的项目成果与量化指标前置到简历首屏。",
+    ]
+    recommendation = (
+        str(existing_summary.get("recommendation") or "").strip()
+        if existing_summary and existing_summary.get("recommendation")
+        else (
+            "核心要求覆盖度较高，建议核对打招呼草稿后直接发起沟通。"
+            if score >= 3.8
+            else "部分核心要求尚待材料确认，建议先在能力档案完成勾选确认后再决定是否沟通。"
+        )
+    )
+    payload = {
+        "coreDuties": duties,
+        "hardThresholds": thresholds,
+        "matchedEvidence": matched_rows or [
+            {
+                "requirement": str(r.get("label") or r.get("capabilityName") or "-"),
+                "evidence": str(r.get("rationale") or "当前材料未找到直接证据，待确认"),
+                "strength": "待确认",
+            }
+            for r in requirements[:8]
+            if isinstance(r, dict)
+        ],
+        "gapsAndRisks": gaps,
+        "resumeTips": tips,
+        "greetings": [g1, g2],
+        "score": score,
+        "fitLevel": fit_level,
+        "jdClarity": jd_clarity,
+        "scoreReason": f"共识别 {len(requirements)} 项职责与要求（其中硬性要求 {required_total} 项，已匹配 {supported_req} 项、部分相关 {partial_req} 项）。",
+        "recommendation": recommendation,
+        "greetingReady": "yes" if score >= 3.6 and supported_req > 0 else "no",
+        "nextAction": "先在能力档案确认待核验项，再微调打招呼话术或生成定制简历。",
+    }
+    return render_structured_eval_to_markdown(job, payload)
+
+
 def llm_evaluate_pipeline_item(source_key: str) -> dict[str, Any]:
     item, job = _load_pipeline_job(source_key)
     structure_info = annotate_jd_sections(job.get("desc") or "")
@@ -980,7 +1116,20 @@ def llm_evaluate_pipeline_item(source_key: str) -> dict[str, Any]:
     filename = f"{report_id}-{_slug(job.get('company'))}-{_slug(job.get('title'))}-{dt.datetime.now().strftime('%Y-%m-%d')}.md"
     report_path = REPORTS_DIR / filename
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(_strip_requirement_assessment_block(report_text), encoding="utf-8")
+    cleaned_markdown = _strip_requirement_assessment_block(report_text)
+    if not cleaned_markdown.strip():
+        cleaned_markdown = synthesize_markdown_from_requirements(job, requirement_assessment, summary)
+        summary = _parse_summary(cleaned_markdown)
+    elif summary.get("score") is None and requirement_assessment:
+        fallback_summary = _parse_summary(
+            synthesize_markdown_from_requirements(job, requirement_assessment, summary)
+        )
+        for k, v in fallback_summary.items():
+            if not summary.get(k) and v is not None:
+                summary[k] = v
+    if not summary.get("jdClarity"):
+        summary["jdClarity"] = structure_info["jdClarity"]
+    report_path.write_text(cleaned_markdown, encoding="utf-8")
     evidence_sync = sync_requirement_assessment(source_key, requirement_assessment)
     # Persist and return the commit-time identities.  Under concurrent fine
     # reviews these may differ from the raw model keys because another review

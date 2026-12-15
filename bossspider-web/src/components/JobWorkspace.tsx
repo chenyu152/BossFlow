@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useAppTranslation } from '../i18n';
+import { bossApi } from '../api';
 import { DetailItem } from './DetailItem';
 import { EvidenceDetailDrawer } from './EvidenceDetailDrawer';
 import { EvidenceDecisionDialog, type EvidenceDecisionInput } from './EvidenceDecisionDialog';
@@ -627,6 +628,27 @@ export function JobWorkspace({
         input.proficiency,
       );
       if (!classificationResult) throw new Error(t('jobWorkspace.evidence.errors.classify'));
+
+      if (input.syncToMemory && input.experience.trim() && (input.classification === 'done' || input.classification === 'adjacent')) {
+        const capName = requirement.capabilityName || requirement.label;
+        const bodyLines = [
+          input.experience.trim(),
+          input.source.trim() ? `\n- **来源 / 项目**：${input.source.trim()}` : '',
+          input.transferable.trim() ? `\n- **可迁移点**：${input.transferable.trim()}` : '',
+          input.boundaries.trim() ? `\n- **边界说明**：${input.boundaries.trim()}` : '',
+        ].filter(Boolean).join('');
+        void bossApi.createMemoryNote({
+          project: item.project,
+          title: `${capName} — 经历佐证`,
+          body: bodyLines,
+          kind: 'capability_proof',
+          company: item.company,
+          role: item.title,
+          tags: [capName, input.classification === 'adjacent' ? '相近迁移' : '能力核验'],
+          capabilities: [requirement.canonicalKey],
+          autoExtract: false,
+        }).catch(() => undefined);
+      }
 
       if (decisionTarget.reviewMode === 'candidate' && evidenceIds[0]) {
         const confirmed = await onConfirmEvidenceItem(evidenceIds[0]);

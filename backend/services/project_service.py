@@ -204,6 +204,7 @@ def config_payload(project_dir: Path) -> Dict[str, Any]:
         "experienceGapYears": int(config.get("experience_gap_years", 1) or 1),
         "headlessMode": bool(config.get("headless_mode", True)),
         "autoSqlite": bool(config.get("auto_sqlite", True)),
+        "autoShortlist": bool(config.get("auto_shortlist", True)),
     }
     payload.update(stats_for_project(project_dir, config))
     return payload
@@ -253,6 +254,7 @@ def save_form_config(
     config.pop("quick_mode", None)
     config["headless_mode"] = bool(payload.headlessMode)
     config["auto_sqlite"] = bool(payload.autoSqlite)
+    config["auto_shortlist"] = bool(payload.autoShortlist)
     config["cat_rules"] = cat_rules
     config["scoring"] = normalize_scoring_config(scoring_rules)
     config["relevance_keywords"] = split_lines(payload.relevanceText)

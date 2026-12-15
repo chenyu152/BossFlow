@@ -235,6 +235,7 @@ export type ConfigPayload = {
   experienceGapYears: number;
   headlessMode: boolean;
   autoSqlite: boolean;
+  autoShortlist?: boolean;
   jobCount: number;
   keywordCount: number;
   cityCount: number;
@@ -503,6 +504,7 @@ export type PipelineReportResponse = {
   reportPath: string;
   title: string;
   content: string;
+  healedFromJson?: boolean;
 };
 
 export type LlmEvaluatePipelineResponse = {
@@ -1208,6 +1210,7 @@ export type CvStatusResponse = {
   readyForScoring: boolean;
   readyForMaterials: boolean;
   canCreateFromTemplate: boolean;
+  fallbackProject?: string;
 };
 
 export type CvDocumentResponse = CvStatusResponse & {
@@ -1267,4 +1270,53 @@ export type ResumeCapabilityImportResult = {
   staleImports: ResumeCapabilityImportPreview['staleImports'];
   overview: EvidenceOverviewResponse;
   affectedSourceKeys: string[];
+};
+
+export type MemoryNoteKind = 'project_story' | 'interview_debrief' | 'capability_proof' | 'free_note';
+
+export type MemoryNote = {
+  id: string;
+  relPath: string;
+  filePath: string;
+  fileName: string;
+  obsidianUri: string;
+  title: string;
+  kind: MemoryNoteKind;
+  company: string;
+  role: string;
+  tags: string[];
+  capabilities: string[];
+  wikilinks: string[];
+  aiSummary: string;
+  star: {
+    situation: string;
+    task: string;
+    action: string;
+    result: string;
+  };
+  hasAiIndex: boolean;
+  body: string;
+  preview: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MemoryNotesResponse = {
+  ok: boolean;
+  vaultDir: string;
+  activeDir: string;
+  defaultDir: string;
+  usingCustomDir: boolean;
+  isObsidianVault: boolean;
+  obsidianVaultName: string;
+  obsidianVaultRoot: string;
+  notes: MemoryNote[];
+  count: number;
+};
+
+export type MemoryNoteMutationResponse = {
+  ok: boolean;
+  note?: MemoryNote;
+  deletedId?: string;
+  memory: MemoryNotesResponse;
 };

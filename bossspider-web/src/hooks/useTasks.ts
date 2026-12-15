@@ -9,13 +9,15 @@ export function useTasks({
   configReady,
   refreshJobs,
   refreshDashboardJobs,
+  refreshPipeline,
   requestBody,
   showNotice,
   t,
 }: {
   configReady: boolean;
-  refreshJobs: () => Promise<void>;
+  refreshJobs: (silent?: boolean) => Promise<void>;
   refreshDashboardJobs: () => Promise<unknown>;
+  refreshPipeline?: () => Promise<unknown>;
   requestBody: () => TaskRequestBody;
   showNotice: (message: string) => void;
   t: (key: string, options?: Record<string, unknown>) => string;
@@ -25,6 +27,7 @@ export function useTasks({
   const [logs, setLogs] = useState<string[]>([]);
   const firstStatusLoad = useRef(true);
   const wasRunningRef = useRef(false);
+  const liveTickRef = useRef(0);
 
   const parsedLogs = useMemo(() => logs.map(parseLog), [logs]);
   const recentLogs = parsedLogs.slice(-6);
@@ -37,8 +40,24 @@ export function useTasks({
         setStatus(data.status || (data.running ? 'crawling' : 'ready'));
         setCrawlAuthenticated(Boolean(data.crawlAuthenticated));
         setLogs(data.logs || []);
+        if (data.running && (data.status === 'crawling' || data.status === 'processing-partial')) {
+          liveTickRef.current += 1;
+          if (liveTickRef.current % 4 === 0) {
+            await Promise.allSettled([
+              refreshJobs(true),
+              refreshDashboardJobs(),
+              ...(refreshPipeline ? [refreshPipeline()] : []),
+            ]);
+          }
+        } else {
+          liveTickRef.current = 0;
+        }
         if (!firstStatusLoad.current && wasRunningRef.current && !data.running) {
-          await Promise.allSettled([refreshJobs(), refreshDashboardJobs()]);
+          await Promise.allSettled([
+            refreshJobs(true),
+            refreshDashboardJobs(),
+            ...(refreshPipeline ? [refreshPipeline()] : []),
+          ]);
         }
         wasRunningRef.current = data.running;
         firstStatusLoad.current = false;
@@ -48,7 +67,7 @@ export function useTasks({
     }, 1500);
 
     return () => window.clearInterval(timer);
-  }, [refreshDashboardJobs, refreshJobs]);
+  }, [refreshDashboardJobs, refreshJobs, refreshPipeline]);
 
   const startCrawl = useCallback(async () => {
     if (!configReady) return false;

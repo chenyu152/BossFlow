@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownWideNarrow, CheckSquare, Download, Funnel, ListPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, Square, Wand2, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpRight, CheckCircle2, CheckSquare, Download, Funnel, ListPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, Sparkles, Square, Wand2, X } from 'lucide-react';
 import { useAppTranslation } from '../i18n';
 import { bossApi } from '../api';
 import { DetailItem } from '../components/DetailItem';
 import { JobDescription } from '../components/JobDescription';
-import type { Job } from '../types';
+import type { Job, PipelineItem, PipelineResponse } from '../types';
 
 function parseTime(value?: string) {
   if (!value) return 0;
@@ -29,6 +29,11 @@ export function Jobs({
   selectedJobId,
   targetRequestId,
   onAddToPipeline,
+  onQuickAddToPipeline,
+  pipeline,
+  onOpenPipelineItem,
+  autoShortlist = true,
+  onToggleAutoShortlist,
   accountActivityNewCount,
 }: {
   project: string;
@@ -47,6 +52,11 @@ export function Jobs({
   selectedJobId?: number | null;
   targetRequestId?: number;
   onAddToPipeline: (jobs: Job[], autoFineReview: boolean) => void;
+  onQuickAddToPipeline?: (job: Job, autoFineReview: boolean) => void;
+  pipeline?: PipelineResponse | null;
+  onOpenPipelineItem?: (sourceKey: string) => void;
+  autoShortlist?: boolean;
+  onToggleAutoShortlist?: (enabled: boolean) => void;
   accountActivityNewCount?: number;
 }) {
   const { t } = useAppTranslation();
@@ -61,6 +71,7 @@ export function Jobs({
   const [educationFilter, setEducationFilter] = useState('all');
   const [updateTimeSort, setUpdateTimeSort] = useState<'last_seen_desc' | 'last_seen_asc' | 'default'>('last_seen_desc');
   const [minAvgFilter, setMinAvgFilter] = useState('');
+  const [hideInPipeline, setHideInPipeline] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [addForm, setAddForm] = useState({ title: '', company: '', city: '', salary: '', exp: '', edu: '', desc: '', url: '' });
@@ -93,12 +104,33 @@ export function Jobs({
     () => Array.from(new Set(jobs.flatMap((job) => job.cats.length ? job.cats : [job.tier]).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN')),
     [jobs],
   );
+  const pipelineLookup = useMemo(() => {
+    const byJobId = new Map<number, PipelineItem>();
+    const byUrl = new Map<string, PipelineItem>();
+    const allItems = [...(pipeline?.pending || []), ...(pipeline?.processed || [])];
+    for (const item of allItems) {
+      if (item.project === project && item.jobId != null) {
+        byJobId.set(item.jobId, item);
+      }
+      if (item.url) {
+        byUrl.set(item.url, item);
+      }
+    }
+    return {
+      find(job: Job): PipelineItem | undefined {
+        return byJobId.get(job.id) || (job.url ? byUrl.get(job.url) : undefined);
+      },
+      totalInProject: byJobId.size,
+    };
+  }, [pipeline, project]);
+
   const hasActiveFilters = cityFilter !== 'all'
     || categoryFilter !== 'all'
     || scoreFilter !== 'all'
     || experienceFilter !== 'all'
     || educationFilter !== 'all'
     || updateTimeSort !== 'last_seen_desc'
+    || hideInPipeline
     || Boolean(minAvgFilter);
   const activeFilterCount = [
     cityFilter !== 'all',
@@ -107,6 +139,7 @@ export function Jobs({
     experienceFilter !== 'all',
     educationFilter !== 'all',
     updateTimeSort !== 'last_seen_desc',
+    hideInPipeline,
     Boolean(minAvgFilter),
   ].filter(Boolean).length;
 
@@ -128,9 +161,17 @@ export function Jobs({
     return value;
   };
 
+  const compactDate = (value?: string) => {
+    if (!value) return '';
+    const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (match) return `${match[2]}-${match[3]}`;
+    return value;
+  };
+
   const filteredJobs = useMemo(() => {
     const minAvg = Number(minAvgFilter);
     return jobs.filter((job) => {
+      if (hideInPipeline && pipelineLookup.find(job)) return false;
       if (cityFilter !== 'all' && job.city !== cityFilter) return false;
       const categories = job.cats.length ? job.cats : [job.tier];
       if (categoryFilter !== 'all' && !categories.includes(categoryFilter)) return false;
@@ -203,7 +244,7 @@ export function Jobs({
 
   useEffect(() => {
     setPage(1);
-  }, [search, sortByScore, pageSize, cityFilter, categoryFilter, scoreFilter, experienceFilter, educationFilter, updateTimeSort, minAvgFilter]);
+  }, [search, sortByScore, pageSize, cityFilter, categoryFilter, scoreFilter, experienceFilter, educationFilter, updateTimeSort, minAvgFilter, hideInPipeline]);
 
   useEffect(() => {
     setPage((current) => Math.min(current, totalPages));
@@ -257,6 +298,7 @@ export function Jobs({
     setEducationFilter('all');
     setUpdateTimeSort('last_seen_desc');
     setMinAvgFilter('');
+    setHideInPipeline(false);
   };
 
   const isInteractiveTarget = (target: EventTarget | null) => (
@@ -325,8 +367,8 @@ export function Jobs({
   const liveStatusText = (job: Job) => {
     const status = observedStatusOf(job);
     if (status === 'closed_observed') return t('jobs.liveClosed');
-    const seenAt = shortTime(job.lastSeen);
-    return seenAt ? t('jobs.liveRecentlySeenWithTime', { time: seenAt }) : t('jobs.liveRecentlySeen');
+    const day = compactDate(job.lastSeen);
+    return day ? `${day} 更新` : t('jobs.liveRecentlySeen');
   };
 
   const liveStatusClass = (job: Job) => {
@@ -411,6 +453,30 @@ export function Jobs({
             <ArrowDownWideNarrow size={14} />
             {t('jobs.scoreSort')}
           </button>
+          <button
+            type="button"
+            onClick={() => setHideInPipeline((v) => !v)}
+            aria-pressed={hideInPipeline}
+            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-medium transition-colors ${hideInPipeline ? 'border-indigo-700 bg-indigo-950/40 text-indigo-200' : 'border-zinc-800 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'}`}
+            title="隐藏已加入候选岗位池的记录，专注浏览未处理底库"
+          >
+            仅看未入候选
+          </button>
+          {onToggleAutoShortlist && (
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-zinc-800 bg-zinc-900/40 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-700"
+              title="采集入库自动粗筛时，将「优先查看（≥4.0分）」的高匹配岗位自动加入候选岗位池"
+            >
+              <input
+                type="checkbox"
+                checked={autoShortlist}
+                onChange={(e) => onToggleAutoShortlist(e.target.checked)}
+                className="accent-indigo-500"
+              />
+              <Sparkles size={12} className="text-indigo-400" />
+              <span>高匹配自动入候选</span>
+            </label>
+          )}
         </div>
         <details className="jobs-more-menu">
           <summary className="jobs-more-menu__trigger"><MoreHorizontal size={15} /><span>{t('more', { defaultValue: '更多' })}</span></summary>
@@ -527,6 +593,16 @@ export function Jobs({
         </div>
       )}
 
+      {taskRunning && (
+        <div className="mb-2.5 flex items-center justify-between rounded border border-indigo-800/60 bg-indigo-950/25 px-3 py-1.5 text-xs text-indigo-200">
+          <div className="flex items-center gap-2">
+            <Loader2 size={13} className="animate-spin text-indigo-400" />
+            <span>采集中 · 新抓取岗位正在实时流式入库并自动完成本地粗筛{autoShortlist ? '（高匹配岗位自动入候选池）' : ''}</span>
+          </div>
+          <span className="text-[11px] text-zinc-400">当前库内 {jobs.length} 条</span>
+        </div>
+      )}
+
       <div className="jobs-pagination mb-3 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
         <div>
           {t('jobs.showing')} {displayJobs.length ? pageStart + 1 : 0}-{pageEnd} / {displayJobs.length.toLocaleString()}
@@ -566,44 +642,40 @@ export function Jobs({
         <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
           <table className="w-full table-fixed text-left text-xs select-none">
             <colgroup>
-              <col className="w-[4%]" />
-              <col className="w-[4%]" />
-              <col className="w-[20%]" />
-              <col className="w-[19%]" />
-              <col className="w-[6%]" />
+              <col className="w-10" />
+              <col className="w-[24%]" />
+              <col className="w-[17%]" />
+              <col className="w-[13%]" />
+              <col className="w-[24%]" />
               <col className="w-[9%]" />
-              <col className="w-[12%]" />
-              <col className="w-[6%]" />
-              <col className="w-[8%]" />
-              <col className="w-[7%]" />
-              <col className="w-[5%]" />
+              <col className="w-[13%]" />
             </colgroup>
             <thead className="sticky top-0 bg-zinc-950 border-b border-zinc-800 shadow-sm z-10">
               <tr>
-                <th className="font-medium text-zinc-400 w-12">
+                <th className="font-medium text-zinc-400 w-10">
                   <button
                     onClick={toggleAllVisible}
-                    className="flex h-full w-full items-center px-4 py-2.5 text-zinc-500 hover:bg-indigo-950/20 hover:text-zinc-200 transition-colors"
+                    className="flex h-full w-full items-center justify-center px-2.5 py-2.5 text-zinc-500 hover:bg-indigo-950/20 hover:text-zinc-200 transition-colors"
                     title={allVisibleSelected ? t('jobs.unselectVisibleJobs') : t('jobs.selectVisibleJobs')}
                   >
                     {allVisibleSelected ? <CheckSquare size={15} /> : <Square size={15} />}
                   </button>
                 </th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400 w-16">{t('jobs.tableHeaders.number')}</th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.title')}</th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.company')}</th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.city')}</th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.salary')}</th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.score')}</th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.avgK')}</th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.expEdu')}</th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.liveStatus')}</th>
-                <th className="px-4 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.category')}</th>
+                <th className="px-3.5 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.title')} / 门槛</th>
+                <th className="px-3.5 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.company')}</th>
+                <th className="px-3.5 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.salary')}</th>
+                <th className="px-3.5 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.score')}</th>
+                <th className="px-3 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.liveStatus')}</th>
+                <th className="px-3.5 py-2.5 font-medium text-zinc-400 text-right">候选跟进</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/50">
               {pageJobs.map((job, index) => {
                 const isScoring = scoringSet.has(job.id);
+                const pipelineEntry = pipelineLookup.find(job);
+                const meaningfulCat = (job.cats || []).find((c) => c && c !== '通用') || '';
+                const subMeta = [job.city, job.exp, job.edu].filter(Boolean).join(' · ');
+                const reasonsText = (job.reasons || []).slice(0, 2).join(' · ');
                 return (
                 <tr
                   key={job.id}
@@ -616,49 +688,92 @@ export function Jobs({
                     onMouseDown={(event) => beginSelectionDrag(event, index)}
                     onMouseEnter={() => updateRowDrag(index)}
                     onClick={(event) => toggleSelectionCell(event, job.id)}
-                    className="px-4 py-2 text-zinc-500 hover:bg-indigo-950/25 hover:text-indigo-300 cursor-pointer transition-colors"
-                    title={selectedIds.has(job.id) ? 'Unselect job' : 'Select job'}
+                    className="px-2.5 py-2.5 text-center text-zinc-500 hover:bg-indigo-950/25 hover:text-indigo-300 cursor-pointer transition-colors"
+                    title={`#${pageStart + index + 1} (${t('jobs.dbId')}: ${job.id})`}
                   >
-                    <span
-                      className="inline-flex text-zinc-500 transition-colors"
-                      title={selectedIds.has(job.id) ? 'Unselect job' : 'Select job'}
-                    >
+                    <span className="inline-flex text-zinc-500 transition-colors">
                       {selectedIds.has(job.id) ? <CheckSquare size={15} className="text-indigo-400" /> : <Square size={15} />}
                     </span>
                   </td>
-                  <td className="px-4 py-2 text-zinc-500 font-mono" title={`${t('jobs.dbId')}: ${job.id}`}>{pageStart + index + 1}</td>
-                  <td className="px-4 py-2 font-medium text-zinc-200 truncate" title={job.title}>{job.title}</td>
-                  <td className="px-4 py-2 text-zinc-300 truncate" title={job.company}>{job.company}</td>
-                  <td className="px-4 py-2 text-zinc-400 truncate" title={job.city}>{job.city}</td>
-                  <td className="px-4 py-2 text-emerald-400 truncate" title={job.salary}>{job.salary}</td>
-                  <td className="px-4 py-2">
+                  <td className="px-3.5 py-2.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-medium text-[13px] text-zinc-100 truncate" title={job.title}>{job.title}</span>
+                      {job.isNew && (
+                        <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-400">
+                          新
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-zinc-500 truncate" title={subMeta}>
+                      {subMeta || '-'}
+                    </div>
+                  </td>
+                  <td className="px-3.5 py-2.5">
+                    <div className="text-zinc-200 truncate" title={job.company}>{job.company}</div>
+                    {meaningfulCat && (
+                      <div className="mt-0.5">
+                        <span className="jobs-category-badge text-[10px]" title={meaningfulCat}>{meaningfulCat}</span>
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3.5 py-2.5">
+                    <div className="font-medium text-emerald-400 truncate" title={job.salary}>{job.salary || '-'}</div>
+                    {job.avg > 0 && (
+                      <div className="mt-0.5 text-[11px] text-zinc-500 truncate">均薪 {job.avg.toFixed(1)}K</div>
+                    )}
+                  </td>
+                  <td className="px-3.5 py-2.5">
                     {isScoring ? (
                       <span className="inline-flex items-center gap-1.5 rounded bg-indigo-950/60 px-2 py-1 text-indigo-300">
                         <Loader2 size={12} className="animate-spin" />
                         {t('jobs.scoring')}
                       </span>
                     ) : job.scoringVersion && job.score ? (
-                      <div className="space-y-1">
-                        <span className={`jobs-fit-badge ${job.fitLevel === '优先查看' ? 'jobs-fit-badge--high' : job.fitLevel === '可以看看' ? 'jobs-fit-badge--review' : 'jobs-fit-badge--weak'}`}>
-                          <span className="jobs-fit-badge__label">{job.fitLevel}</span>
-                        </span>
-                        <div className="text-[10px] leading-relaxed text-zinc-500">
-                          {(job.reasons || []).slice(0, 2).join(' · ')}
+                      <div className="min-w-0" title={reasonsText}>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`jobs-fit-badge ${job.fitLevel === '优先查看' ? 'jobs-fit-badge--high' : job.fitLevel === '可以看看' ? 'jobs-fit-badge--review' : 'jobs-fit-badge--weak'}`}>
+                            <span className="jobs-fit-badge__label">{job.fitLevel}</span>
+                          </span>
+                          <span className="text-[11px] font-mono text-zinc-400">{job.score.toFixed(1)}</span>
                         </div>
+                        {reasonsText && (
+                          <div className="mt-1 truncate text-[11px] text-zinc-500">
+                            {reasonsText}
+                          </div>
+                        )}
                       </div>
                     ) : (
-                      <span className="text-xs text-amber-400">{job.score ? t('jobs.scoringOutdated') : '-'}</span>
+                      <span className="text-xs text-zinc-500">{job.score ? t('jobs.scoringOutdated') : '待粗筛'}</span>
                     )}
                   </td>
-                  <td className="px-4 py-2 text-zinc-400 truncate">{job.avg.toFixed(1)}</td>
-                  <td className="px-4 py-2 text-zinc-400 truncate" title={`${job.exp} / ${job.edu}`}>{job.exp} / {job.edu}</td>
-                  <td className="px-4 py-2 truncate">
-                    <span className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] ${liveStatusClass(job)}`} title={liveStatusTitle(job)}>
+                  <td className="px-3 py-2.5">
+                    <span className={`inline-flex whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] ${liveStatusClass(job)}`} title={liveStatusTitle(job)}>
                       {liveStatusText(job)}
                     </span>
                   </td>
-                  <td className="px-4 py-2 truncate">
-                    <span className="jobs-category-badge" title={job.cats[0] || job.tier || '-'}>{job.cats[0] || job.tier || '-'}</span>
+                  <td className="px-3.5 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                    {pipelineEntry ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPipelineItem?.(pipelineEntry.sourceKey)}
+                        className="inline-flex items-center gap-1 rounded border border-emerald-800/60 bg-emerald-950/25 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-950/45 transition-colors"
+                        title="已在候选岗位池，点击直接跳转查看详情与精评"
+                      >
+                        <CheckCircle2 size={11} />
+                        <span>已在候选{pipelineEntry.llmScore ? ` ${pipelineEntry.llmScore.toFixed(1)}` : ''}</span>
+                        <ArrowUpRight size={11} />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => (onQuickAddToPipeline ? onQuickAddToPipeline(job, autoFineReview) : onAddToPipeline([job], autoFineReview))}
+                        className="inline-flex items-center gap-1 rounded border border-indigo-700/70 bg-indigo-950/30 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-950/55 hover:border-indigo-500 transition-colors"
+                        title={autoFineReview ? '一键加入候选岗位并在后台自动启动精评' : '一键加入候选岗位池'}
+                      >
+                        <ListPlus size={12} />
+                        <span>{autoFineReview ? '加入并精评' : '加入候选'}</span>
+                      </button>
+                    )}
                   </td>
                 </tr>
                 );

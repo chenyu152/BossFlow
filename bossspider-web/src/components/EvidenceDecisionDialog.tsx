@@ -19,6 +19,7 @@ export type EvidenceDecisionInput = {
   transferable: string;
   boundaries: string;
   proficiency: ProficiencyLevel;
+  syncToMemory?: boolean;
 };
 
 function TextField({
@@ -79,6 +80,7 @@ export function EvidenceDecisionDialog({
   const [transferable, setTransferable] = useState('');
   const [boundaries, setBoundaries] = useState('');
   const [proficiency, setProficiency] = useState<ProficiencyLevel>('working');
+  const [syncToMemory, setSyncToMemory] = useState(true);
 
   useEffect(() => {
     const candidateSummary = candidateEvidenceRefs.map((source) => source.quote).filter(Boolean).join('\n');
@@ -121,6 +123,7 @@ export function EvidenceDecisionDialog({
       transferable: transferable.trim(),
       boundaries: boundaries.trim(),
       proficiency,
+      syncToMemory: (classification === 'done' || classification === 'adjacent') ? syncToMemory : false,
     });
   };
 
@@ -229,6 +232,23 @@ export function EvidenceDecisionDialog({
                   : '这里只保留为待确认状态，不会自动创建学习任务。你可以稍后在能力档案中统一处理。',
               })}
             </div>
+          )}
+
+          {(classification === 'done' || classification === 'adjacent') && (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded border border-indigo-900/50 bg-indigo-950/15 px-3 py-2.5 text-xs text-zinc-300">
+              <input
+                type="checkbox"
+                checked={syncToMemory}
+                onChange={(e) => setSyncToMemory(e.target.checked)}
+                className="mt-0.5 accent-indigo-500"
+              />
+              <span>
+                <strong className="font-medium text-zinc-100">同步沉淀到案例记忆库（Obsidian Markdown）</strong>
+                <span className="mt-0.5 block text-[11px] text-zinc-500">
+                  自动将该经历事实写入本地 `.md` 记忆库并关联 `{requirement.canonicalKey}` 能力标签，供后续面试与 Agent 长期复用。
+                </span>
+              </span>
+            </label>
           )}
 
           {error && <div className="rounded border border-red-900/60 bg-red-950/30 p-3 text-xs text-red-300">{error}</div>}

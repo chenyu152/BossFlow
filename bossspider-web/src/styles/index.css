@@ -254,7 +254,8 @@
 :root:not(.dark) .app-shell .bg-zinc-800\/40,
 :root:not(.dark) .app-shell .bg-zinc-800\/50,
 :root:not(.dark) .app-shell .bg-zinc-800\/60,
-:root:not(.dark) .app-shell .bg-zinc-800\/70 { background-color: var(--surface-subtle) !important; }
+:root:not(.dark) .app-shell .bg-zinc-800\/70,
+:root:not(.dark) .app-shell .bg-zinc-800\/80 { background-color: var(--surface-subtle) !important; }
 :root:not(.dark) .app-shell .hover\:bg-zinc-800:hover,
 :root:not(.dark) .app-shell .hover\:bg-zinc-800\/40:hover,
 :root:not(.dark) .app-shell .hover\:bg-zinc-900\/50:hover,
@@ -263,16 +264,29 @@
 :root:not(.dark) .app-shell .hover\:bg-zinc-900\/80:hover { background-color: var(--surface-hover) !important; }
 
 :root:not(.dark) .app-shell .bg-indigo-950,
+:root:not(.dark) .app-shell .bg-indigo-950\/15,
 :root:not(.dark) .app-shell .bg-indigo-950\/20,
 :root:not(.dark) .app-shell .bg-indigo-950\/25,
 :root:not(.dark) .app-shell .bg-indigo-950\/30,
+:root:not(.dark) .app-shell .bg-indigo-950\/35,
 :root:not(.dark) .app-shell .bg-indigo-950\/40,
 :root:not(.dark) .app-shell .bg-indigo-950\/50,
+:root:not(.dark) .app-shell .bg-indigo-950\/55,
 :root:not(.dark) .app-shell .bg-indigo-950\/60,
 :root:not(.dark) .app-shell .hover\:bg-indigo-950\/20:hover,
 :root:not(.dark) .app-shell .hover\:bg-indigo-950\/25:hover,
 :root:not(.dark) .app-shell .hover\:bg-indigo-950\/30:hover,
-:root:not(.dark) .app-shell .hover\:bg-indigo-950\/40:hover { background-color: var(--status-info-surface) !important; }
+:root:not(.dark) .app-shell .hover\:bg-indigo-950\/40:hover,
+:root:not(.dark) .app-shell .hover\:bg-indigo-950\/50:hover,
+:root:not(.dark) .app-shell .hover\:bg-indigo-950\/55:hover { background-color: var(--status-info-surface) !important; }
+:root:not(.dark) .app-shell .bg-purple-950\/25,
+:root:not(.dark) .app-shell .bg-purple-950\/30,
+:root:not(.dark) .app-shell .bg-purple-950\/35,
+:root:not(.dark) .app-shell .hover\:bg-purple-950\/55:hover { background-color: #f5f3ff !important; }
+:root:not(.dark) .app-shell .text-purple-200,
+:root:not(.dark) .app-shell .text-purple-300 { color: #6d28d9 !important; }
+:root:not(.dark) .app-shell .border-purple-700\/70,
+:root:not(.dark) .app-shell .border-purple-800\/50 { border-color: #c4b5fd !important; }
 :root:not(.dark) .app-shell .bg-cyan-950\/20,
 :root:not(.dark) .app-shell .bg-cyan-950\/30,
 :root:not(.dark) .app-shell .bg-cyan-950\/40,
@@ -1502,3 +1516,104 @@ html[data-desktop-platform="linux"] .desktop-titlebar { padding-right: 9.5rem; }
 :root:not(.dark) .account-activity-alert--success { border-color: #bbf7d0; background: #f0fdf4; color: #166534; }
 :root:not(.dark) .account-activity-local-loading { background: color-mix(in srgb, var(--surface-panel) 88%, transparent); color: var(--status-info); }
 :root:not(.dark) .account-activity-skeleton div { background: linear-gradient(90deg, var(--surface-subtle), var(--border-subtle), var(--surface-subtle)); }
+
+/* Story & Obsidian Long-Term Memory Hub semantic styles */
+.memory-card {
+  width: 100%;
+  padding: 13px 14px;
+  text-align: left;
+  background: var(--surface-panel);
+  border-left: 3px solid transparent;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.memory-card:hover {
+  background: var(--surface-hover);
+}
+.memory-card--active {
+  background: var(--surface-selected);
+  border-left-color: var(--action-primary);
+}
+.memory-card__title {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 620;
+}
+.memory-card__preview {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.memory-card__date {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.memory-cap-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--status-info) 32%, var(--border-subtle));
+  background: var(--status-info-surface);
+  padding: 2px 7px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--status-info);
+}
+.memory-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.memory-obsidian-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  border: 1px solid #c4b5fd;
+  background: #f5f3ff;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6d28d9;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.memory-obsidian-btn:hover {
+  border-color: #a78bfa;
+  background: #ede9fe;
+  color: #5b21b6;
+}
+.dark .memory-obsidian-btn {
+  border-color: rgb(124 58 237 / 65%);
+  background: rgb(46 16 101 / 42%);
+  color: #ddd6fe;
+}
+.dark .memory-obsidian-btn:hover {
+  border-color: rgb(167 139 250 / 80%);
+  background: rgb(76 29 149 / 55%);
+  color: #f3e8ff;
+}
+.memory-wikilink-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 5px;
+  border: 1px solid #ddd6fe;
+  background: #f5f3ff;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 550;
+  color: #6d28d9;
+}
+.dark .memory-wikilink-chip {
+  border-color: rgb(124 58 237 / 55%);
+  background: rgb(46 16 101 / 35%);
+  color: #ddd6fe;
+}

@@ -17,6 +17,7 @@ function toRequestBody(config: ConfigPayload) {
     experienceGapYears: config.experienceGapYears,
     headlessMode: config.headlessMode,
     autoSqlite: config.autoSqlite,
+    autoShortlist: config.autoShortlist ?? true,
     catRulesText: config.catRulesText,
     scoringRulesText: config.scoringRulesText,
     relevanceText: config.relevanceText,

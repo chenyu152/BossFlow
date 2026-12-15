@@ -114,8 +114,12 @@ export function useBossSpider() {
     t,
   });
 
-  const refreshJobs = useCallback(async (search = jobSearch) => {
-    await refreshJobsForProject(config?.project, search);
+  const refreshJobs = useCallback(async (search = jobSearch, silent = false) => {
+    await refreshJobsForProject(config?.project, search, silent);
+  }, [config?.project, jobSearch, refreshJobsForProject]);
+
+  const refreshJobsLive = useCallback(async (silent = false) => {
+    await refreshJobsForProject(config?.project, jobSearch, silent);
   }, [config?.project, jobSearch, refreshJobsForProject]);
 
   const refreshDashboardJobs = useCallback(async (projectName = config?.project) => {
@@ -150,8 +154,9 @@ export function useBossSpider() {
     stopTask,
   } = useTasks({
     configReady: Boolean(config),
-    refreshJobs,
+    refreshJobs: refreshJobsLive,
     refreshDashboardJobs,
+    refreshPipeline: () => refreshPipeline(config?.project),
     requestBody,
     showNotice,
     t,

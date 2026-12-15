@@ -22,12 +22,14 @@ export function useJobs({
     return data;
   }, []);
 
-  const refreshJobs = useCallback(async (projectName?: string, search = jobSearch) => {
+  const refreshJobs = useCallback(async (projectName?: string, search = jobSearch, silent = false) => {
     if (!projectName) return;
     try {
       await loadJobs(projectName, search);
     } catch (error) {
-      showNotice(t('notices.refreshJobsFailed', { error: (error as Error).message }));
+      if (!silent) {
+        showNotice(t('notices.refreshJobsFailed', { error: (error as Error).message }));
+      }
     }
   }, [jobSearch, loadJobs, showNotice, t]);
 

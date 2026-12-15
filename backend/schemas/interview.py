@@ -56,3 +56,30 @@ class StoryDraftPromoteRequest(BaseModel):
     project: str = ""
     draftId: str
     draft: InterviewStoryDraftPayload
+
+
+class MemorySettingsSaveRequest(BaseModel):
+    vaultDir: str = ""
+
+
+class MemoryNoteCreateRequest(BaseModel):
+    project: str = ""
+    title: str = ""
+    body: str = ""
+    kind: str = "project_story"
+    company: str = ""
+    role: str = ""
+    tags: list[str] = []
+    capabilities: list[str] = []
+    autoExtract: bool = False
+
+
+class MemoryNoteUpdateRequest(BaseModel):
+    project: str = ""
+    title: str | None = None
+    body: str | None = None
+    kind: str | None = None
+    company: str | None = None
+    role: str | None = None
+    tags: list[str] | None = None
+    capabilities: list[str] | None = None

@@ -46,7 +46,13 @@ CN_NUMBERS = {
 
 
 def _load_cv() -> str:
-    return CV_PATH.read_text(encoding="utf-8") if CV_PATH.exists() else ""
+    if CV_PATH.exists():
+        text = CV_PATH.read_text(encoding="utf-8")
+        if text.strip():
+            return text
+    from backend.services.cv_service import read_effective_cv
+    fallback_text, _ = read_effective_cv(CV_PATH)
+    return fallback_text
 
 
 def _extract_terms(

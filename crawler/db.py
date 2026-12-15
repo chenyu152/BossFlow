@@ -27,8 +27,13 @@ def _json_loads(value):
 def connect(db_file=None):
     path = Path(db_file or DEFAULT_DB_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=10.0)
     conn.row_factory = sqlite3.Row
+    try:
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.execute('PRAGMA busy_timeout=5000')
+    except sqlite3.Error:
+        pass
     init_db(conn)
     return conn
 
@@ -163,6 +168,9 @@ def upsert_jobs(jobs: Iterable[dict], db_file=None) -> dict:
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
     today = datetime.date.today().isoformat()
     inserted = updated = skipped = 0
+    inserted_ids: list[int] = []
+    updated_ids: list[int] = []
+    id_by_key: dict[str, int] = {}
 
     conn = connect(db_file)
     try:
@@ -201,6 +209,7 @@ def upsert_jobs(jobs: Iterable[dict], db_file=None) -> dict:
                 _json_dumps(job),
             )
             if existing:
+                row_id = int(existing['id'])
                 conn.execute('''
                     UPDATE jobs
                     SET title = ?, company = ?, city = ?, salary = ?, avg = ?,
@@ -210,8 +219,10 @@ def upsert_jobs(jobs: Iterable[dict], db_file=None) -> dict:
                     WHERE job_key = ?
                 ''', payload[1:] + (key,))
                 updated += 1
+                updated_ids.append(row_id)
+                id_by_key[key] = row_id
             else:
-                conn.execute('''
+                cursor = conn.execute('''
                     INSERT INTO jobs (
                         job_key, title, company, city, salary, avg, tier, exp,
                         edu, cats_json, kw_json, desc, url, source, first_seen,
@@ -220,6 +231,10 @@ def upsert_jobs(jobs: Iterable[dict], db_file=None) -> dict:
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
                 ''', payload[:15] + (payload[14], payload[15], payload[16], payload[17]))
                 inserted += 1
+                row_id = int(cursor.lastrowid or 0)
+                if row_id > 0:
+                    inserted_ids.append(row_id)
+                    id_by_key[key] = row_id
 
         conn.commit()
     finally:
@@ -230,6 +245,10 @@ def upsert_jobs(jobs: Iterable[dict], db_file=None) -> dict:
         'inserted': inserted,
         'updated': updated,
         'skipped': skipped,
+        'inserted_ids': inserted_ids,
+        'updated_ids': updated_ids,
+        'upserted_ids': [*inserted_ids, *updated_ids],
+        'id_by_key': id_by_key,
     }
 
 

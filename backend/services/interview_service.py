@@ -13,6 +13,7 @@ from backend.services.llm_evaluation_service import (
     _call_llm,
     _job_text,
     _load_pipeline_job,
+    _read_cv_text,
     _read_text,
     _slug,
 )
@@ -506,7 +507,7 @@ def _prompt(
     evidence_context: dict[str, list[dict[str, Any]]],
     user_notes: str,
 ) -> list[dict[str, str]]:
-    cv_text = _read_text(CV_PATH, 18000)
+    cv_text = _read_cv_text(18000)
     profile_text = _read_text(PROFILE_PATH, 6000)
     system = """你是 BossFlow 的面试准备助手，负责把 Boss 直聘岗位、候选人简历、岗位精评和故事库整理成可执行的面试准备文档。
 
@@ -621,9 +622,14 @@ Pending requirements (only use as follow-up questions or missing facts):
 
 
 def generate_interview_prep(source_key: str, user_notes: str = "") -> dict[str, Any]:
+    from backend.services.story_memory_service import compile_memories_for_context
+
     item, job = _load_pipeline_job(source_key)
     _ensure_story_bank()
     story_bank = STORY_BANK_PATH.read_text(encoding="utf-8")
+    obsidian_memories = compile_memories_for_context(limit_chars=10000)
+    if obsidian_memories:
+        story_bank = f"{story_bank.rstrip()}\n\n# 长期案例记忆库（Obsidian / Markdown）\n\n{obsidian_memories}\n"
     report_text = _safe_read_markdown(str(item.get("reportPath") or ""), REPORTS_DIR, 15000)
     resume_draft_text = _safe_read_markdown(str(item.get("resumeDraftPath") or ""), RESUME_OUTPUT_DIR, 16000)
     evidence_context = _interview_evidence_context(source_key)

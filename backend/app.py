@@ -29,7 +29,15 @@ from backend.schemas.evidence import (
     RequirementsUpsertRequest,
 )
 from backend.schemas.greeting import GreetingDraftSaveRequest, GreetingPreflightRequest, GreetingPrepareRequest
-from backend.schemas.interview import InterviewPrepRequest, StoryBankSaveRequest, StoryDraftPromoteRequest, StoryDraftsSaveRequest
+from backend.schemas.interview import (
+    InterviewPrepRequest,
+    MemoryNoteCreateRequest,
+    MemoryNoteUpdateRequest,
+    MemorySettingsSaveRequest,
+    StoryBankSaveRequest,
+    StoryDraftPromoteRequest,
+    StoryDraftsSaveRequest,
+)
 from backend.schemas.mock_interview import (
     MockInterviewAnswerDraftRequest,
     MockInterviewAnswerRequest,
@@ -47,7 +55,7 @@ from backend.mcp_server import create_bossflow_mcp
 from backend.services.automation_service import AutomationService
 from backend.services.account_activity_service import import_account_activity, list_account_activity, start_account_activity_sync
 from backend.services.crawler_service import process_partial_task, start_crawl_task, start_login_task
-from backend.services.cv_service import create_cv_from_template, cv_status, read_cv_document, save_cv_document
+from backend.services.cv_service import create_cv_from_template, cv_status, read_cv_document, reuse_sibling_cv, save_cv_document
 from backend.services.evidence_service import (
     apply_resume_capability_import,
     classify_capability,
@@ -76,6 +84,14 @@ from backend.services.interview_service import (
     promote_story_draft,
     save_story_bank,
     save_story_drafts,
+)
+from backend.services.story_memory_service import (
+    create_memory_note,
+    delete_memory_note,
+    extract_memory_index,
+    list_memory_notes,
+    save_memory_settings,
+    update_memory_note,
 )
 from backend.services.mock_interview_service import (
     complete_mock_interview_session,
@@ -363,6 +379,12 @@ def import_cv_capabilities(payload: ResumeCapabilityImportRequest):
 def create_cv_template(project: Optional[str] = None):
     with project_workspace(_workspace_project(project)):
         return create_cv_from_template()
+
+
+@app.post("/api/cv/reuse-sibling")
+def reuse_cv_from_other_project(project: Optional[str] = None, sourceProject: str = ""):
+    with project_workspace(_workspace_project(project)):
+        return reuse_sibling_cv(sourceProject)
 
 
 @app.post("/api/cv/parse-pdf")
@@ -680,6 +702,42 @@ def update_interview_story_drafts(payload: StoryDraftsSaveRequest):
 def confirm_interview_story_draft(payload: StoryDraftPromoteRequest):
     with project_workspace(_workspace_project(payload.project)):
         return promote_story_draft(payload.draftId, payload.draft.model_dump())
+
+
+@app.get("/api/memory/notes")
+def get_memory_notes(project: Optional[str] = None):
+    with project_workspace(_workspace_project(project)):
+        return list_memory_notes()
+
+
+@app.put("/api/memory/settings")
+def update_memory_vault_settings(payload: MemorySettingsSaveRequest, project: Optional[str] = None):
+    with project_workspace(_workspace_project(project)):
+        return save_memory_settings(payload.vaultDir)
+
+
+@app.post("/api/memory/notes")
+def add_memory_note(payload: MemoryNoteCreateRequest):
+    with project_workspace(_workspace_project(payload.project)):
+        return create_memory_note(payload.model_dump())
+
+
+@app.put("/api/memory/notes/{note_id}")
+def edit_memory_note(note_id: str, payload: MemoryNoteUpdateRequest):
+    with project_workspace(_workspace_project(payload.project)):
+        return update_memory_note(note_id, payload.model_dump(exclude_none=True))
+
+
+@app.delete("/api/memory/notes/{note_id}")
+def remove_memory_note(note_id: str, project: Optional[str] = None):
+    with project_workspace(_workspace_project(project)):
+        return delete_memory_note(note_id)
+
+
+@app.post("/api/memory/notes/{note_id}/extract")
+def run_memory_note_extraction(note_id: str, project: Optional[str] = None):
+    with project_workspace(_workspace_project(project)):
+        return extract_memory_index(note_id)
 
 
 @app.post("/api/interview/prep")
