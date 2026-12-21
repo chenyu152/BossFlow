@@ -5,6 +5,7 @@ import type { BatchAutoGreetingRequest, BatchAutoGreetingResponse, Status } from
 export function describeBusyBrowserTask(status?: Status): string {
   const taskNameMap: Partial<Record<Status, string>> = {
     crawling: '岗位采集',
+    'career-sync': '招聘官网新岗位巡检',
     'processing-partial': '中断文件恢复',
     'live-status': '岗位状态核验',
     login: 'BOSS 登录鉴权',

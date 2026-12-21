@@ -1,4 +1,4 @@
-export type Tab = 'Dashboard' | 'Scope' | 'MatchingRules' | 'Jobs' | 'AccountActivity' | 'Pipeline' | 'Evidence' | 'PersonalResume' | 'Resume' | 'Story' | 'Interview' | 'MockInterview' | 'Logs' | 'Settings';
+export type Tab = 'Dashboard' | 'Scope' | 'MatchingRules' | 'Jobs' | 'CareerSites' | 'AccountActivity' | 'Pipeline' | 'Evidence' | 'PersonalResume' | 'Resume' | 'Story' | 'Interview' | 'MockInterview' | 'Logs' | 'Settings';
 
 export type AccountActivityTab = 'all' | 'communicated' | 'applied' | 'interview' | 'favorited';
 export type AccountActivityItem = {
@@ -213,7 +213,7 @@ export type AgentAccess = {
   httpConfig: AgentMcpConfig | null;
 };
 
-export type Status = 'ready' | 'crawling' | 'login' | 'processing-partial' | 'live-status' | 'auto-greeting' | 'stopping' | 'stopped' | 'failed';
+export type Status = 'ready' | 'crawling' | 'career-sync' | 'login' | 'processing-partial' | 'live-status' | 'auto-greeting' | 'stopping' | 'stopped' | 'failed';
 
 export type ConfigPayload = {
   ok: boolean;
@@ -312,6 +312,9 @@ export type Job = {
   communicationStage?: 'uncontacted' | 'greeted' | 'replied' | 'resume_sent' | 'interviewing' | string;
   communicationSource?: 'pipeline' | 'greeting' | 'boss_sync' | '' | string;
   greetedAt?: string;
+  source?: string;
+  isOfficial?: boolean;
+  sourceLabel?: string;
 };
 
 export type DecisionStatus =
@@ -418,6 +421,9 @@ export type PipelineItem = {
   liveStatus?: string;
   liveClosedAt?: string;
   autoEvaluating?: boolean;
+  source?: string;
+  isOfficial?: boolean;
+  sourceLabel?: string;
   firstSeen?: string;
   lastSeen?: string;
   raw: string;
@@ -1410,4 +1416,91 @@ export type MemoryNoteMutationResponse = {
   note?: MemoryNote;
   deletedId?: string;
   memory: MemoryNotesResponse;
+};
+
+export type CareerConnectorType = 'auto' | 'tencent' | 'feishu' | 'moka' | 'browser';
+
+export type CareerSitePreset = {
+  id: string;
+  name: string;
+  company: string;
+  category?: string;
+  badge?: string;
+  accent?: string;
+  citiesHint?: string;
+  recommended?: boolean;
+  connector: CareerConnectorType;
+  listUrl: string;
+  description: string;
+};
+
+export type CareerSiteConfig = {
+  id: string;
+  name: string;
+  company: string;
+  connector: CareerConnectorType;
+  resolvedConnector?: string;
+  listUrl: string;
+  enabled: boolean;
+  useDirectionKeywords: boolean;
+  useDirectionCities: boolean;
+  maxItemsPerSync: number;
+  lastSyncAt?: string;
+  lastDiscoveredCount?: number;
+  lastAdmittedCount?: number;
+  lastFilteredCount?: number;
+  lastInsertedCount?: number;
+  lastError?: string;
+};
+
+export type CareerSiteSchedule = {
+  enabled: boolean;
+  mode?: 'daily_time' | 'interval_hours';
+  timeOfDay?: string;
+  intervalHours: number;
+  lastAutoRunAt?: string;
+  nextAutoRunAt?: string;
+};
+
+export type CareerSitesResponse = {
+  project: string;
+  sites: CareerSiteConfig[];
+  schedule?: CareerSiteSchedule;
+  presets: CareerSitePreset[];
+  directionFilters: {
+    keywords: string[];
+    cities: string[];
+    relevanceKeywords: string[];
+    blacklistKeywords: string[];
+  };
+};
+
+export type OfficialApplyInspectionResponse = {
+  ok: boolean;
+  state: 'login_required' | 'has_empty_fields' | 'ready_for_human';
+  promptAiFill: boolean;
+  loginRequired: boolean;
+  applyButtonVisible: boolean;
+  currentUrl: string;
+  pageTitle: string;
+  emptyFieldCount: number;
+  filledFieldCount: number;
+  emptyFieldLabels: string[];
+  message: string;
+  job: {
+    project: string;
+    jobId: number | null;
+    sourceKey: string;
+    title: string;
+    company: string;
+    url: string;
+  };
+};
+
+export type OfficialApplyAiFillResponse = {
+  ok: boolean;
+  filledCount: number;
+  remainingEmptyCount: number;
+  filledLabels: string[];
+  message: string;
 };

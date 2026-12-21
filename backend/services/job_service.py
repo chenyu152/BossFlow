@@ -10,6 +10,52 @@ from fastapi.responses import Response
 from backend.services.score_store import apply_scores_to_jobs
 
 
+_KNOWN_OFFICIAL_LABELS: dict[str, str] = {
+    "official:tencent": "腾讯官网",
+    "official:anker": "安克官网",
+    "official:xiaomi": "小米官网",
+    "official:lenovo": "联想官网",
+    "official:bytedance": "字节官网",
+    "official:huawei": "华为官网",
+    "official:alibaba": "阿里官网",
+    "official:dji": "大疆官网",
+    "official:antgroup": "蚂蚁官网",
+    "official:baidu": "百度官网",
+    "official:meituan": "美团官网",
+    "official:jd": "京东官网",
+    "official:xiaohongshu": "小红书官网",
+    "official:kuaishou": "快手官网",
+    "official:netease": "网易官网",
+    "official:mihoyo": "米哈游官网",
+    "official:pinduoduo": "拼多多官网",
+    "official:oppo": "OPPO官网",
+    "official:vivo": "vivo官网",
+    "official:byd": "比亚迪官网",
+    "official:nio": "蔚来官网",
+    "official:lixiang": "理想官网",
+}
+
+
+def describe_job_source(raw_source: Any, company: str = "", url: str = "") -> dict[str, Any]:
+    source = str(raw_source or "boss").strip() or "boss"
+    clean_company = str(company or "").strip()
+    clean_url = str(url or "").strip().lower()
+    if source.startswith("official:"):
+        label = _KNOWN_OFFICIAL_LABELS.get(source)
+        if not label:
+            short_co = clean_company[:8] if clean_company else ""
+            label = f"{short_co}官网" if short_co and not short_co.endswith("官网") else (short_co or "招聘官网")
+        return {"source": source, "isOfficial": True, "sourceLabel": label}
+    if source == "manual":
+        non_boss_http = clean_url.startswith(("http://", "https://")) and "zhipin.com" not in clean_url
+        if non_boss_http:
+            short_co = clean_company[:8] if clean_company else ""
+            label = f"{short_co}官网" if short_co and not short_co.endswith("官网") else "招聘官网"
+            return {"source": source, "isOfficial": True, "sourceLabel": label}
+        return {"source": "manual", "isOfficial": False, "sourceLabel": "手动添加"}
+    return {"source": source, "isOfficial": False, "sourceLabel": "BOSS直聘"}
+
+
 def _recruitment_observation_status(live_status: str, raw: str, checked_at: str) -> str:
     if not checked_at:
         return "not_checked"
@@ -60,6 +106,9 @@ def query_jobs(
     recruitment_statuses: Optional[list[str]] = None,
     seen_since: str = "",
     scored_only: bool = False,
+    communicated: Optional[bool] = None,
+    exclude_closed: bool = False,
+    sources: Optional[list[str]] = None,
     sort_by: str = "salary_desc",
 ) -> Dict[str, Any]:
     db_path = project_dir / "jobs_data.db"
@@ -122,6 +171,8 @@ def query_jobs(
             "lastSeen": row["last_seen"] or "",
         }
         keys = set(row.keys())
+        raw_source = row["source"] if "source" in keys else "boss"
+        item.update(describe_job_source(raw_source, item["company"], item["url"]))
         if "live_status" in keys:
             item.update(_live_observation_fields(row))
         items.append(item)
@@ -155,8 +206,18 @@ def query_jobs(
     experience_set = {str(value).strip() for value in (experience_risks or []) if str(value).strip()}
     education_set = {str(value).strip() for value in (education_risks or []) if str(value).strip()}
     recruitment_set = {str(value).strip() for value in (recruitment_statuses or []) if str(value).strip()}
+    source_filters = {str(value).strip() for value in (sources or []) if str(value).strip()}
     filtered = []
     for item in items:
+        if source_filters:
+            item_src = str(item.get("source") or "boss")
+            matched_src = (
+                item_src in source_filters
+                or ("official" in source_filters and bool(item.get("isOfficial")))
+                or ("boss" in source_filters and not bool(item.get("isOfficial")) and item_src == "boss")
+            )
+            if not matched_src:
+                continue
         if category_set and not category_set.intersection(str(value) for value in item.get("cats", [])):
             continue
         if min_score is not None and (item.get("score") is None or float(item["score"]) < float(min_score)):
@@ -170,6 +231,10 @@ def query_jobs(
         if education_set and str(item.get("educationRisk") or "") not in education_set:
             continue
         if recruitment_set and str(item.get("recruitmentObservationStatus") or "not_checked") not in recruitment_set:
+            continue
+        if communicated is not None and bool(item.get("communicated")) != bool(communicated):
+            continue
+        if exclude_closed and str(item.get("liveStatus") or "") == "closed":
             continue
         filtered.append(item)
 
@@ -225,6 +290,8 @@ def get_jobs_by_ids(project_dir: Path, job_ids: list[int]) -> list[dict[str, Any
             "lastSeen": row["last_seen"] or "",
         }
         keys = set(row.keys())
+        raw_source = row["source"] if "source" in keys else "boss"
+        item.update(describe_job_source(raw_source, item["company"], item["url"]))
         if "live_status" in keys:
             item.update(_live_observation_fields(row))
         items.append(item)

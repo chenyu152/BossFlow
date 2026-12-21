@@ -132,7 +132,7 @@ export function Story({
         setSelectedId('');
       }
     } catch (err) {
-      setError((err as Error).message || '加载案例记忆库失败');
+      setError((err as Error).message || '加载面试案例失败');
     } finally {
       setLoading(false);
     }
@@ -260,7 +260,7 @@ export function Story({
     try {
       const res = await bossApi.extractMemoryIndex(note.id, project);
       setMemoryData(res.memory);
-      setNotice('已提炼能力标签与 STAR 摘要写入 YAML Frontmatter（原笔记正文未改动）');
+      setNotice('已整理 STAR 要点与技能标签（原文未改动）');
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -288,7 +288,7 @@ export function Story({
       setMemoryData(res);
       if (res.notes.length > 0) setSelectedId(res.notes[0].id);
       setVaultModalOpen(false);
-      setNotice(res.usingCustomDir ? `已连接目录：${res.activeDir}` : '已恢复使用默认本地记忆目录');
+      setNotice(res.usingCustomDir ? `已连接文件夹：${res.activeDir}` : '已恢复使用默认案例目录');
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -306,7 +306,7 @@ export function Story({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2.5">
-            <h2 className="text-lg font-semibold text-zinc-100">案例与长期记忆库</h2>
+            <h2 className="text-lg font-semibold text-zinc-100">面试案例</h2>
             <button
               type="button"
               onClick={() => setVaultModalOpen(true)}
@@ -319,14 +319,14 @@ export function Story({
             >
               <FolderGit2 size={12} />
               {memoryData?.isObsidianVault
-                ? `Obsidian Vault: ${memoryData.obsidianVaultName}`
+                ? `Obsidian: ${memoryData.obsidianVaultName}`
                 : memoryData?.usingCustomDir
-                  ? '自定义 Markdown 目录已连接'
-                  : '绑定 Obsidian 目录'}
+                  ? '已连接本地文件夹'
+                  : '绑定 Obsidian 文件夹'}
             </button>
           </div>
           <p className="mt-1 text-xs text-zinc-500">
-            纯 Markdown + Frontmatter 单文件存储，平时在 Obsidian 随手记复盘或在此速记，AI 仅在元数据层提炼标签供面试准备与 Agent 长期调用（共 {notes.length} 篇）
+            随手记录项目细节与面后复盘，支持绑定本地 Obsidian 笔记文件夹双向同步（共 {notes.length} 篇）
           </p>
         </div>
 
@@ -449,7 +449,7 @@ export function Story({
                 className="accent-indigo-500"
               />
               <Sparkles size={13} className="text-indigo-400" />
-              <span>保存后由抽取模型（支持本地小模型）自动在 Frontmatter 提炼能力标签与 STAR 索引（不改动正文）</span>
+              <span>保存后自动整理 STAR 要点与技能标签（不改动你的原文）</span>
             </label>
 
             <div className="flex items-center gap-2">
@@ -467,7 +467,7 @@ export function Story({
                 className="inline-flex items-center gap-1.5 rounded bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
               >
                 {creating ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
-                {creating ? '正在写入 .md…' : '沉淀为 Markdown'}
+                {creating ? '正在保存…' : '保存案例'}
               </button>
             </div>
           </div>
@@ -484,7 +484,7 @@ export function Story({
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索记忆标题、全文、能力标签…"
+                placeholder="搜索案例标题、正文、技能标签…"
                 className="w-full rounded border border-zinc-800 bg-zinc-900/70 py-1.5 pl-8 pr-3 text-xs text-zinc-200 outline-none focus:border-indigo-600"
               />
             </div>
@@ -517,14 +517,14 @@ export function Story({
             {loading && !notes.length ? (
               <div className="flex items-center justify-center gap-2 py-12 text-xs text-zinc-500">
                 <Loader2 size={14} className="animate-spin" />
-                正在扫描本地 Markdown 记忆库…
+                正在读取本地案例笔记…
               </div>
             ) : filteredNotes.length === 0 ? (
               <div className="p-6 text-center text-xs leading-relaxed text-zinc-500">
                 <BookOpenText size={24} className="mx-auto mb-2 text-zinc-700" />
                 {notes.length === 0
-                  ? '记忆库还是空的。点击右上角「随手记 / 面后复盘」，或者直接绑定你的 Obsidian 复盘文件夹即可自动加载！'
-                  : '没有匹配的记忆笔记'}
+                  ? '暂无面试案例。点击右上角「随手记 / 面后复盘」，或绑定你的 Obsidian 复盘文件夹即可自动加载。'
+                  : '没有匹配的案例笔记'}
               </div>
             ) : (
               filteredNotes.map((note) => {
@@ -575,9 +575,9 @@ export function Story({
           {!selectedNote ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <BookOpenText size={32} className="text-zinc-700" />
-              <div className="mt-3 text-sm font-medium text-zinc-300">选择或新建一篇职业记忆笔记</div>
+              <div className="mt-3 text-sm font-medium text-zinc-300">选择或新建一篇经历案例</div>
               <p className="mt-1 max-w-md text-xs leading-relaxed text-zinc-500">
-                每一篇记忆都是本地目录中的标准 `.md` 文件。你可以绑定 Obsidian Vault 用你最顺手的双链与日常工作流随时积累，BossFlow 会自动读取并为面试准备与 Agent 建立能力索引。
+                每篇案例都以标准 `.md` 文件保存在本地。你可以绑定常用的 Obsidian 文件夹，平时随手写的项目复盘和面经会自动同步到这里，方便准备面试时随时查阅。
               </p>
             </div>
           ) : (
@@ -626,10 +626,10 @@ export function Story({
                     onClick={() => void handleExtractAiIndex(selectedNote)}
                     disabled={extractingId === selectedNote.id}
                     className="inline-flex items-center gap-1.5 rounded border border-indigo-700/70 bg-indigo-950/30 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-950/55 disabled:opacity-50 transition-colors"
-                    title="调用抽取模型（如本地小模型）提炼 STAR 要素与能力标签到 Frontmatter，绝不修改正文"
+                    title="从正文中自动提炼 STAR 要素与技能标签（不修改正文内容）"
                   >
                     {extractingId === selectedNote.id ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                    {selectedNote.hasAiIndex ? '更新 AI 索引' : 'AI 提炼索引'}
+                    {selectedNote.hasAiIndex ? '重新提炼要点' : '提炼 STAR 要点'}
                   </button>
 
                   {!editing ? (
@@ -672,7 +672,7 @@ export function Story({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
                         <Sparkles size={13} />
-                        <span>Agent 结构化记忆索引（存储于 YAML Frontmatter，不侵入正文）</span>
+                        <span>案例要点速览（自动提炼，不改动原文）</span>
                       </div>
                     </div>
 
@@ -737,7 +737,7 @@ export function Story({
                 {editing ? (
                   <div className="space-y-3">
                     <label className="block space-y-1">
-                      <span className="text-xs text-zinc-400">标签（逗号分隔，写入 YAML Frontmatter）</span>
+                      <span className="text-xs text-zinc-400">标签（逗号分隔）</span>
                       <input
                         value={editTags}
                         onChange={(e) => setEditTags(e.target.value)}
@@ -820,17 +820,17 @@ export function Story({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-base font-semibold text-zinc-100">绑定 Obsidian Vault 记忆目录</h3>
+              <h3 className="text-base font-semibold text-zinc-100">绑定 Obsidian 笔记文件夹</h3>
               <button type="button" onClick={() => setVaultModalOpen(false)} className="text-zinc-400 hover:text-zinc-200">
                 <X size={16} />
               </button>
             </div>
             <p className="text-xs leading-relaxed text-zinc-400 mb-4">
-              填入你本地 Obsidian 仓库下的某个子文件夹绝对路径（例如 <code className="text-indigo-300">D:\Obsidian\MyVault\求职复盘</code>）。
+              填入你本地 Obsidian 仓库下的某个子文件夹路径（例如 <code className="text-indigo-300">D:\Obsidian\MyVault\求职复盘</code>）。
               绑定后：
               <br />• 你在 Obsidian 里平时写的项目复盘、面经笔记（<code>.md</code>）会自动同步进来；
-              <br />• BossFlow 中的随手记与能力佐证也会直接写成该目录下的标准 Markdown 文件；
-              <br />• 留空保存则使用 BossFlow 默认跨目标记忆目录（<code>{memoryData?.defaultDir}</code>）。
+              <br />• 在这里随手记的内容也会直接保存为该文件夹下的 Markdown 文件；
+              <br />• 留空保存则恢复使用默认案例目录（<code>{memoryData?.defaultDir}</code>）。
             </p>
             <label className="block space-y-1.5 mb-5">
               <span className="text-xs font-medium text-zinc-300">Obsidian 文件夹路径</span>

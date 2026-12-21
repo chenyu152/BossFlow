@@ -22,7 +22,7 @@
     "resume": "简历材料",
     "interview": "面试准备文档",
     "mockInterview": "模拟面试",
-    "story": "面试案例库",
+    "story": "面试案例",
     "logs": "运行日志",
     "webConsole": "Web 控制台",
     "settings": "系统设置",
@@ -156,6 +156,7 @@
   "status": {
     "ready": "就绪",
     "crawling": "采集中",
+    "careerSync": "官网巡检中",
     "login": "登录中",
     "processingPartial": "处理中断文件",
     "liveStatus": "核验岗位",

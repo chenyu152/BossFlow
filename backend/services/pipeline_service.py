@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from backend.services.job_service import get_jobs_by_ids
+from backend.services.job_service import describe_job_source, get_jobs_by_ids
 from backend.services.project_service import resolve_project
 from backend.storage.file_lock import exclusive_file_lock
 from backend.storage.paths import BASE_DIR
@@ -295,6 +295,11 @@ def _item_from_line(line: str, status: str) -> dict[str, Any] | None:
         "autoEvaluating": bool(meta.get("autoEvaluating")),
         "firstSeen": meta.get("firstSeen", ""),
         "lastSeen": meta.get("lastSeen", ""),
+        **describe_job_source(
+            meta.get("source", "boss"),
+            parts[0] if len(parts) > 0 else "",
+            parts[4] if len(parts) > 4 else meta.get("url", ""),
+        ),
         "raw": line,
     }
 
@@ -322,10 +327,13 @@ def _enrich_items_with_db_fields(items: list[dict[str, Any]]) -> None:
                 cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
                 select_cols = ["id", "first_seen", "last_seen"]
                 has_live = "live_status" in cols
+                has_source = "source" in cols
                 if has_live:
                     select_cols.append("live_status")
                 if "live_closed_at" in cols:
                     select_cols.append("live_closed_at")
+                if has_source:
+                    select_cols.append("source")
                 placeholders = ",".join("?" for _ in jids)
                 rows = conn.execute(
                     f"SELECT {', '.join(select_cols)} FROM jobs WHERE id IN ({placeholders})",
@@ -344,6 +352,14 @@ def _enrich_items_with_db_fields(items: list[dict[str, Any]]) -> None:
                         it["liveStatus"] = str(row["live_status"])
                     if "live_closed_at" in row.keys() and row["live_closed_at"]:
                         it["liveClosedAt"] = str(row["live_closed_at"])
+                    if has_source and row["source"]:
+                        it.update(
+                            describe_job_source(
+                                row["source"],
+                                str(it.get("company") or ""),
+                                str(it.get("url") or ""),
+                            )
+                        )
             finally:
                 conn.close()
         except Exception:
@@ -420,6 +436,9 @@ def _job_line(project: str, job: dict[str, Any]) -> str:
         "lastSeen",
         "liveStatus",
         "liveClosedAt",
+        "source",
+        "isOfficial",
+        "sourceLabel",
     ]:
         if field in job:
             meta[field] = job[field]

@@ -25,9 +25,11 @@ export function Logs({ status, logs }: { status: Status; logs: ParsedLog[] }) {
     const map: Record<Status, string> = {
       ready: t('status.ready'),
       crawling: t('status.crawling'),
+      'career-sync': t('status.careerSync'),
       login: t('status.login'),
       'processing-partial': t('status.processingPartial'),
       'live-status': t('status.liveStatus'),
+      'auto-greeting': t('status.autoGreeting'),
       stopping: t('status.stopping'),
       stopped: t('status.stopped'),
       failed: t('status.failed'),

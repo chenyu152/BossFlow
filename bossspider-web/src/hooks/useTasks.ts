@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { bossApi } from '../api';
 import type { BatchAutoGreetingRequest, GreetingAutoSendRequest, JobLiveStatusUpdateRequest, Status } from '../types';
 import { parseLog } from '../utils';
+import { emitCommonErrorAlert } from '../utils/commonErrors';
 
 type TaskRequestBody = Record<string, unknown>;
 
@@ -32,6 +33,7 @@ export function useTasks({
   const firstStatusLoad = useRef(true);
   const wasRunningRef = useRef(false);
   const liveTickRef = useRef(0);
+  const seenLogCountRef = useRef(0);
 
   const parsedLogs = useMemo(() => logs.map(parseLog), [logs]);
   const recentLogs = parsedLogs.slice(-6);
@@ -43,8 +45,19 @@ export function useTasks({
         const data = await bossApi.getTaskStatus();
         setStatus(data.status || (data.running ? 'crawling' : 'ready'));
         setCrawlAuthenticated(Boolean(data.crawlAuthenticated));
-        setLogs(data.logs || []);
-        const liveTask = data.running && (data.status === 'crawling' || data.status === 'processing-partial' || data.status === 'auto-greeting');
+        const nextLogs = data.logs || [];
+        if (nextLogs.length < seenLogCountRef.current) {
+          seenLogCountRef.current = 0;
+        }
+        if (!firstStatusLoad.current && nextLogs.length > seenLogCountRef.current) {
+          const addedLogs = nextLogs.slice(seenLogCountRef.current);
+          for (const line of addedLogs) {
+            if (emitCommonErrorAlert(line)) break;
+          }
+        }
+        seenLogCountRef.current = nextLogs.length;
+        setLogs(nextLogs);
+        const liveTask = data.running && (data.status === 'crawling' || data.status === 'career-sync' || data.status === 'processing-partial' || data.status === 'auto-greeting');
         if (liveTask || hasBackgroundAutoEval) {
           liveTickRef.current += 1;
           if (liveTickRef.current % 4 === 0) {

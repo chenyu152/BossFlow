@@ -402,6 +402,107 @@ class McpServerTest(unittest.TestCase):
         self.assertTrue(result["details"]["drafts"][0]["draftId"].startswith("draft-"))
         save.assert_not_called()
 
+    def test_flexible_start_collection_resolves_city_names_and_confirms(self):
+        cfg = {
+            "keywordsText": "旧关键词",
+            "citiesText": "北京=101010100",
+            "newJobTarget": 20,
+            "maxJobs": 100,
+            "minSalary": 20.0,
+            "headlessMode": True,
+            "autoSqlite": True,
+            "autoShortlist": True,
+            "catRulesText": "",
+            "scoringRulesText": "",
+            "relevanceText": "",
+            "blacklistText": "",
+        }
+        with (
+            patch("backend.mcp_server.resolve_project", return_value=Path("projects/agent")),
+            patch("backend.mcp_server.config_payload", return_value=cfg),
+            patch("backend.mcp_server.login_state", return_value={"status": "available"}),
+            patch("backend.mcp_server.start_crawl_task", return_value={"ok": True, "status": "crawling"}) as crawl_mock,
+        ):
+            preview = self.call(
+                "start_collection",
+                {
+                    "project": "agent",
+                    "keywords": ["AI Agent 开发"],
+                    "cities": ["深圳", "上海"],
+                    "new_job_target": 12,
+                },
+            )
+            self.assertTrue(preview["requiresConfirmation"])
+            self.assertEqual(preview["details"]["cities"], ["深圳", "上海"])
+            crawl_mock.assert_not_called()
+
+            res = self.call(
+                "start_collection",
+                {
+                    "project": "agent",
+                    "keywords": ["AI Agent 开发"],
+                    "cities": ["深圳", "上海"],
+                    "new_job_target": 12,
+                    "confirmation_id": preview["confirmationId"],
+                },
+            )
+            self.assertEqual(res["status"], "crawling")
+            passed_payload = crawl_mock.call_args[0][0]
+            self.assertIn("深圳=101280600", passed_payload.citiesText)
+            self.assertIn("上海=101020100", passed_payload.citiesText)
+            self.assertEqual(passed_payload.newJobTarget, 12)
+            self.assertFalse(passed_payload.persistConfig)
+
+    def test_auto_greeting_and_candidate_batch_tools_enforce_confirmation(self):
+        project_dir = Path("projects/agent")
+        item = {
+            "sourceKey": "agent:9",
+            "company": "示例科技",
+            "title": "Agent 工程师",
+            "url": "https://www.zhipin.com/job_detail/enc9.html",
+            "communicated": False,
+            "liveStatus": "open",
+        }
+        with (
+            patch("backend.mcp_server.project_from_source_key", return_value="agent"),
+            patch("backend.mcp_server.resolve_project", return_value=project_dir),
+            patch("backend.mcp_server.project_workspace", return_value=nullcontext(project_dir)),
+            patch("backend.mcp_server.find_pipeline_item", return_value=item),
+            patch("backend.mcp_server.read_greeting_draft", return_value={"draft": {"draftText": "您好，我有LangGraph与RAG经验，契合贵司Agent岗位要求，盼交流。", "editedText": ""}}),
+            patch("backend.mcp_server.start_auto_greeting_task", return_value={"ok": True, "status": "auto-greeting", "mode": "custom"}) as auto_mock,
+            patch("backend.mcp_server.load_communicated_lookup", return_value={"by_job_id": {}, "by_url": {}, "by_encrypt_id": {}}),
+            patch("backend.mcp_server.read_pipeline", return_value={"pending": [item], "processed": []}),
+            patch("backend.mcp_server.get_jobs_by_ids", return_value=[{"id": 9, "url": item["url"]}]),
+            patch("backend.mcp_server.start_batch_auto_greeting_task", return_value={"ok": True, "status": "auto-greeting", "queued": 1, "skippedCommunicated": 0}) as batch_mock,
+            patch("backend.mcp_server.set_pipeline_items_pinned", return_value={"updatedCount": 1}) as pin_mock,
+            patch("backend.mcp_server.batch_delete_pipeline_items", return_value={"deletedCount": 1}) as del_mock,
+        ):
+            # Single auto greeting
+            p1 = self.call("auto_send_greeting", {"source_key": "agent:9"})
+            self.assertTrue(p1["requiresConfirmation"])
+            auto_mock.assert_not_called()
+            r1 = self.call("auto_send_greeting", {"source_key": "agent:9", "confirmation_id": p1["confirmationId"]})
+            self.assertEqual(r1["status"], "auto-greeting")
+            auto_mock.assert_called_once()
+
+            # Batch auto greeting
+            p2 = self.call("batch_auto_greeting", {"project": "agent", "job_ids": [9]})
+            self.assertTrue(p2["requiresConfirmation"])
+            r2 = self.call("batch_auto_greeting", {"project": "agent", "job_ids": [9], "confirmation_id": p2["confirmationId"]})
+            self.assertEqual(r2["queued"], 1)
+            batch_mock.assert_called_once()
+
+            # Pin & delete candidates
+            p3 = self.call("pin_candidate_jobs", {"source_keys": ["agent:9"], "pinned": True})
+            r3 = self.call("pin_candidate_jobs", {"source_keys": ["agent:9"], "pinned": True, "confirmation_id": p3["confirmationId"]})
+            self.assertEqual(r3["updatedCount"], 1)
+            pin_mock.assert_called_once_with(["agent:9"], True)
+
+            p4 = self.call("delete_candidate_jobs", {"source_keys": ["agent:9"]})
+            r4 = self.call("delete_candidate_jobs", {"source_keys": ["agent:9"], "confirmation_id": p4["confirmationId"]})
+            self.assertEqual(r4["deletedCount"], 1)
+            del_mock.assert_called_once_with(["agent:9"])
+
 
 if __name__ == "__main__":
     unittest.main()

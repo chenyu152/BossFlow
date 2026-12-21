@@ -587,6 +587,8 @@ def start_batch_auto_greeting_task(
             for j in jobs:
                 jid = int(j["id"])
                 jurl = str(j.get("url") or "").strip()
+                if j.get("isOfficial"):
+                    continue
                 if j.get("liveStatus") == "closed":
                     skipped_closed_precheck += 1
                     continue

@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useAppTranslation } from './i18n';
 import {
+  AlertTriangle,
   Briefcase,
   BookOpenText,
   ChartNoAxesCombined,
@@ -10,10 +11,14 @@ import {
   Database,
   FileCheck2,
   FileText,
+  Globe,
   Inbox,
   MessageSquareText,
   LayoutDashboard,
   ListPlus,
+  Maximize2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   PanelsTopLeft,
   Plus,
@@ -24,6 +29,7 @@ import {
   Tags,
   Terminal,
   UserRound,
+  X,
 } from 'lucide-react';
 import { StatusBadge } from './components/StatusBadge';
 import { ThemePicker } from './components/ThemePicker';
@@ -35,14 +41,14 @@ import { buildTemplateSeed, JOB_DIRECTION_TEMPLATES, type JobDirectionTemplate }
 import { chooseAccountProfileProject } from './projectSelection';
 import type { DashboardTaskTarget } from './pages/Dashboard';
 import type { AccountActivityDataChange, ResumeNavigationTarget, Tab } from './types';
-
-type RailMenu = 'discovery' | 'materials' | 'interview';
+import type { CommonErrorAlert } from './utils/commonErrors';
 
 const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })));
 const Evidence = lazy(() => import('./pages/Evidence').then((module) => ({ default: module.Evidence })));
 const Interview = lazy(() => import('./pages/Interview').then((module) => ({ default: module.Interview })));
 const MockInterview = lazy(() => import('./pages/MockInterview').then((module) => ({ default: module.MockInterview })));
 const Jobs = lazy(() => import('./pages/Jobs').then((module) => ({ default: module.Jobs })));
+const CareerSites = lazy(() => import('./pages/CareerSites').then((module) => ({ default: module.CareerSites })));
 const AccountActivity = lazy(() => import('./pages/AccountActivity').then((module) => ({ default: module.AccountActivity })));
 const Logs = lazy(() => import('./pages/Logs').then((module) => ({ default: module.Logs })));
 const Pipeline = lazy(() => import('./pages/Pipeline').then((module) => ({ default: module.Pipeline })));
@@ -66,13 +72,17 @@ function RailButton({
   icon,
   label,
   active,
-  expanded,
+  badge,
+  badgeAlert,
+  pulseDot,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
   active: boolean;
-  expanded?: boolean;
+  badge?: number | string;
+  badgeAlert?: boolean;
+  pulseDot?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -80,12 +90,21 @@ function RailButton({
       type="button"
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
-      aria-expanded={expanded}
-      className={`desktop-rail__button${active ? ' desktop-rail__button--active' : ''}${expanded ? ' desktop-rail__button--expanded' : ''}`}
+      className={`desktop-rail__button${active ? ' desktop-rail__button--active' : ''}`}
       title={label}
     >
-      <span className="desktop-rail__icon">{icon}</span>
+      <span className="desktop-rail__icon">
+        {icon}
+        {pulseDot && (
+          <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+        )}
+      </span>
       <span className="desktop-rail__label">{label}</span>
+      {badge !== undefined && badge !== 0 && badge !== '' && (
+        <span className={`desktop-rail__badge${badgeAlert ? ' desktop-rail__badge--alert' : ''}`}>
+          {typeof badge === 'number' && badge > 999 ? '999+' : badge}
+        </span>
+      )}
     </button>
   );
 }
@@ -97,6 +116,7 @@ export default function App() {
   const [selectedInterviewKey, setSelectedInterviewKey] = useState('');
   const [mockInterviewInitialView, setMockInterviewInitialView] = useState<'setup' | 'history'>('setup');
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
+  const [jobsSourcePreset, setJobsSourcePreset] = useState<string>('');
   const [selectedPipelineKey, setSelectedPipelineKey] = useState('');
   const [selectedEvidenceRequirementId, setSelectedEvidenceRequirementId] = useState('');
   const [selectedEvidenceTaskId, setSelectedEvidenceTaskId] = useState('');
@@ -116,7 +136,10 @@ export default function App() {
   const [crawlGuideOpen, setCrawlGuideOpen] = useState(false);
   const [resumeGuideAutoStartPending, setResumeGuideAutoStartPending] = useState(false);
   const [resumeGuideAfterCrawl, setResumeGuideAfterCrawl] = useState(false);
-  const [activeRailMenu, setActiveRailMenu] = useState<RailMenu | null>(null);
+  const [railCollapsed, setRailCollapsed] = useState(() => window.localStorage.getItem('bossflow.railCollapsed') === 'true');
+  const [logsDrawerOpen, setLogsDrawerOpen] = useState(false);
+  const [commonErrorAlert, setCommonErrorAlert] = useState<CommonErrorAlert | null>(null);
+  const lastAlertRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const [accountActivityNewCount, setAccountActivityNewCount] = useState(0);
   const [dashboardRefreshToken, setDashboardRefreshToken] = useState(0);
   const previousActiveTabRef = useRef<Tab>('Dashboard');
@@ -124,7 +147,7 @@ export default function App() {
   const [accountProfileProject, setAccountProfileProject] = useState(() => window.localStorage.getItem('bossflow.accountProfileProject') || '');
   const railRef = useRef<HTMLElement>(null);
   const boss = useBossSpider();
-  const isWideWorkspace = activeTab === 'Jobs' || activeTab === 'AccountActivity' || activeTab === 'Pipeline' || activeTab === 'Evidence' || activeTab === 'PersonalResume' || activeTab === 'Resume' || activeTab === 'Story' || activeTab === 'Interview' || activeTab === 'MockInterview' || activeTab === 'Logs';
+  const isWideWorkspace = activeTab === 'Jobs' || activeTab === 'CareerSites' || activeTab === 'AccountActivity' || activeTab === 'Pipeline' || activeTab === 'Evidence' || activeTab === 'PersonalResume' || activeTab === 'Resume' || activeTab === 'Story' || activeTab === 'Interview' || activeTab === 'MockInterview' || activeTab === 'Logs';
   const currentLanguage = i18n.resolvedLanguage || i18n.language;
   const hasUnsavedChanges = boss.isConfigDirty || personalResumeDirty;
   const activeProjectReady = !boss.loading
@@ -144,19 +167,17 @@ export default function App() {
   }, [hasUnsavedChanges]);
 
   useEffect(() => {
-    const closeRailMenu = (event: MouseEvent) => {
-      if (!railRef.current?.contains(event.target as Node)) setActiveRailMenu(null);
+    window.localStorage.setItem('bossflow.railCollapsed', String(railCollapsed));
+  }, [railCollapsed]);
+
+  useEffect(() => {
+    if (!logsDrawerOpen) return undefined;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLogsDrawerOpen(false);
     };
-    const closeRailMenuOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setActiveRailMenu(null);
-    };
-    document.addEventListener('mousedown', closeRailMenu);
-    document.addEventListener('keydown', closeRailMenuOnEscape);
-    return () => {
-      document.removeEventListener('mousedown', closeRailMenu);
-      document.removeEventListener('keydown', closeRailMenuOnEscape);
-    };
-  }, []);
+    document.addEventListener('keydown', onEscape);
+    return () => document.removeEventListener('keydown', onEscape);
+  }, [logsDrawerOpen]);
 
   useEffect(() => {
     if (!boss.loading && !boss.config && boss.projects.length === 0) {
@@ -188,7 +209,6 @@ export default function App() {
   const navigateToTab = useCallback((tab: Tab) => {
     if (tab === activeTab || confirmDiscardUnsavedConfig()) {
       setActiveTab(tab);
-      setActiveRailMenu(null);
     }
   }, [activeTab, confirmDiscardUnsavedConfig]);
 
@@ -197,6 +217,22 @@ export default function App() {
     window.addEventListener('bossflow:open-account-activity', openAccountActivity);
     return () => window.removeEventListener('bossflow:open-account-activity', openAccountActivity);
   }, [navigateToTab]);
+
+  useEffect(() => {
+    const onCommonError = (event: Event) => {
+      const detail = (event as CustomEvent<CommonErrorAlert>).detail;
+      if (!detail) return;
+      const now = Date.now();
+      // Deduplicate identical alerts within 30s so concurrent background tasks do not spam dialogs
+      if (lastAlertRef.current.code === detail.code && now - lastAlertRef.current.at < 30_000) {
+        return;
+      }
+      lastAlertRef.current = { code: detail.code, at: now };
+      setCommonErrorAlert(detail);
+    };
+    window.addEventListener('bossflow:common-error', onCommonError);
+    return () => window.removeEventListener('bossflow:common-error', onCommonError);
+  }, []);
 
   useEffect(() => {
     if (!activeProjectReady) return;
@@ -274,7 +310,7 @@ export default function App() {
   const startCrawl = async () => {
     if (boss.isConfigDirty && !confirmUnsavedConfig()) return;
     if (await boss.startCrawl()) {
-      setActiveTab('Logs');
+      setLogsDrawerOpen(true);
     }
   };
 
@@ -282,22 +318,23 @@ export default function App() {
     if (!resumeGuideAfterCrawl || !boss.crawlAuthenticated) return;
     setResumeGuideAfterCrawl(false);
     setResumeGuideAutoStartPending(true);
+    setLogsDrawerOpen(false);
     setActiveTab('PersonalResume');
   }, [boss.crawlAuthenticated, resumeGuideAfterCrawl]);
 
   const startLogin = async () => {
     if (boss.isConfigDirty && !confirmUnsavedConfig()) return;
-    if (await boss.startLogin()) setActiveTab('Logs');
+    if (await boss.startLogin()) setLogsDrawerOpen(true);
   };
 
   const processPartial = async () => {
     if (boss.isConfigDirty && !confirmUnsavedConfig()) return;
-    if (await boss.processPartial()) setActiveTab('Logs');
+    if (await boss.processPartial()) setLogsDrawerOpen(true);
   };
 
   const stopTask = async () => {
     if (boss.isConfigDirty && !confirmUnsavedConfig()) return;
-    if (await boss.stopTask()) setActiveTab('Logs');
+    await boss.stopTask();
   };
 
   const openCreateDirection = () => {
@@ -342,82 +379,169 @@ export default function App() {
 
   const pageTitleByTab: Record<Tab, string> = {
     Dashboard: t('nav.dashboard'), Scope: t('nav.scope'), MatchingRules: t('nav.matchingRules'),
-    Jobs: t('nav.jobs'), Pipeline: t('nav.pipeline'),
+    Jobs: t('nav.jobs'), CareerSites: '招聘官网', Pipeline: t('nav.pipeline'),
     Evidence: t('nav.evidence'), PersonalResume: t('nav.personalResume'), Resume: t('nav.resume'), Story: t('nav.story'), AccountActivity: t('accountActivity.title', { defaultValue: 'BOSS 求职记录' }),
     Interview: t('nav.interview'), MockInterview: t('nav.mockInterview'), Logs: t('nav.logs'), Settings: t('nav.settings'),
   };
-  const discoveryActive = activeTab === 'Scope' || activeTab === 'MatchingRules' || activeTab === 'Jobs' || activeTab === 'AccountActivity' || activeTab === 'Logs';
-  const materialsActive = activeTab === 'Evidence' || activeTab === 'PersonalResume' || activeTab === 'Resume';
-  const interviewActive = activeTab === 'Interview' || activeTab === 'MockInterview' || activeTab === 'Story';
+  const officialJobsCount = boss.jobs.filter((j) => j.isOfficial).length;
+  const discoveryActive = activeTab === 'Jobs' || activeTab === 'AccountActivity' || activeTab === 'Scope' || activeTab === 'MatchingRules';
+  const resumeActive = activeTab === 'PersonalResume' || activeTab === 'Resume';
+  const interviewActive = activeTab === 'Story' || activeTab === 'Interview' || activeTab === 'MockInterview';
+  const pendingPipelineCount = boss.pipeline?.counts?.pending || 0;
 
-  const renderRailFlyout = (menu: RailMenu) => {
-    const definitions = {
-      discovery: {
-        title: t('nav.stages.discovery'),
-        items: [
-          { tab: 'Jobs' as Tab, icon: <Briefcase size={16} />, label: t('nav.jobs') },
-          { tab: 'AccountActivity' as Tab, icon: <ListPlus size={16} />, label: t('accountActivity.menu', { defaultValue: 'BOSS 求职记录' }) },
-          { tab: 'Scope' as Tab, icon: <Crosshair size={16} />, label: t('nav.scope') },
-          { tab: 'MatchingRules' as Tab, icon: <Tags size={16} />, label: t('nav.matchingRules') },
-          { tab: 'Logs' as Tab, icon: <Terminal size={16} />, label: t('nav.logs') },
-        ],
-      },
-      materials: {
-        title: t('nav.stages.materials'),
-        items: [
-          { tab: 'Evidence' as Tab, icon: <FileCheck2 size={16} />, label: t('nav.evidence') },
-          { tab: 'PersonalResume' as Tab, icon: <UserRound size={16} />, label: t('nav.personalResume') },
-          { tab: 'Resume' as Tab, icon: <FileText size={16} />, label: t('nav.resume') },
-        ],
-      },
-      interview: {
-        title: t('nav.stages.interview'),
-        items: [
-          { tab: 'Interview' as Tab, icon: <MessageSquareText size={16} />, label: t('nav.interview') },
-          { tab: 'MockInterview' as Tab, icon: <Sparkles size={16} />, label: t('nav.mockInterview') },
-          { tab: 'Story' as Tab, icon: <BookOpenText size={16} />, label: t('nav.story') },
-        ],
-      },
-    }[menu];
-    return (
-      <div className={`desktop-rail-menu desktop-rail-menu--${menu}`} role="menu" aria-label={definitions.title}>
-        <div className="desktop-rail-menu__header">{definitions.title}</div>
-        <div className="desktop-rail-menu__items">
-          {definitions.items.map((item) => (
-            <button key={item.tab} type="button" role="menuitem" onClick={() => navigateToTab(item.tab)} className={`desktop-rail-menu__item${activeTab === item.tab ? ' desktop-rail-menu__item--active' : ''}`}>
-              <span>{item.icon}</span><span>{item.label}</span>
+  const renderWorkspaceSubNav = () => {
+    if (discoveryActive) {
+      const items: Array<{ tab: Tab; icon: ReactNode; label: string; count?: number; alert?: boolean }> = [
+        { tab: 'Jobs', icon: <Briefcase size={14} />, label: t('nav.jobs'), count: boss.jobsTotal || undefined },
+        { tab: 'AccountActivity', icon: <ListPlus size={14} />, label: t('accountActivity.menu', { defaultValue: 'BOSS 求职记录' }), count: accountActivityNewCount || undefined, alert: Boolean(accountActivityNewCount) },
+        { tab: 'Scope', icon: <Crosshair size={14} />, label: t('nav.scope') },
+        { tab: 'MatchingRules', icon: <Tags size={14} />, label: t('nav.matchingRules') },
+      ];
+      return (
+        <div className="workspace-subnav" role="tablist" aria-label={t('nav.stages.discovery')}>
+          {items.map((it) => (
+            <button
+              key={it.tab}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === it.tab}
+              onClick={() => navigateToTab(it.tab)}
+              className={`workspace-subnav__tab${activeTab === it.tab ? ' workspace-subnav__tab--active' : ''}`}
+            >
+              {it.icon}
+              <span>{it.label}</span>
+              {it.count !== undefined && (
+                <span className={`workspace-subnav__count${it.alert ? ' workspace-subnav__count--alert' : ''}`}>
+                  {it.count > 999 ? `${it.count}` : it.count}
+                </span>
+              )}
             </button>
           ))}
         </div>
-      </div>
-    );
+      );
+    }
+    if (resumeActive) {
+      const items: Array<{ tab: Tab; icon: ReactNode; label: string; count?: number }> = [
+        { tab: 'PersonalResume', icon: <UserRound size={14} />, label: t('nav.personalResume') },
+        { tab: 'Resume', icon: <FileText size={14} />, label: '定制简历生成', count: boss.resumeItems.length || undefined },
+      ];
+      return (
+        <div className="workspace-subnav" role="tablist" aria-label={t('nav.stages.materials')}>
+          {items.map((it) => (
+            <button
+              key={it.tab}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === it.tab}
+              onClick={() => navigateToTab(it.tab)}
+              className={`workspace-subnav__tab${activeTab === it.tab ? ' workspace-subnav__tab--active' : ''}`}
+            >
+              {it.icon}
+              <span>{it.label}</span>
+              {it.count !== undefined && <span className="workspace-subnav__count">{it.count}</span>}
+            </button>
+          ))}
+        </div>
+      );
+    }
+    if (interviewActive) {
+      const items: Array<{ tab: Tab; icon: ReactNode; label: string; count?: number }> = [
+        { tab: 'Story', icon: <BookOpenText size={14} />, label: t('nav.story') },
+        { tab: 'Interview', icon: <MessageSquareText size={14} />, label: t('nav.interview'), count: boss.interviewItems.length || undefined },
+        { tab: 'MockInterview', icon: <Sparkles size={14} />, label: t('nav.mockInterview') },
+      ];
+      return (
+        <div className="workspace-subnav" role="tablist" aria-label={t('nav.stages.interview')}>
+          {items.map((it) => (
+            <button
+              key={it.tab}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === it.tab}
+              onClick={() => navigateToTab(it.tab)}
+              className={`workspace-subnav__tab${activeTab === it.tab ? ' workspace-subnav__tab--active' : ''}`}
+            >
+              {it.icon}
+              <span>{it.label}</span>
+              {it.count !== undefined && <span className="workspace-subnav__count">{it.count}</span>}
+            </button>
+          ))}
+        </div>
+      );
+    }
+    return null;
   };
 
   return (
     <div className="app-shell desktop-shell flex h-screen w-full overflow-hidden font-sans selection:bg-indigo-500/30">
-      <aside ref={railRef} className="app-sidebar desktop-rail" aria-label="Primary navigation">
-        <button type="button" className="desktop-rail__brand" onClick={() => navigateToTab('Dashboard')} title="BossFlow">
-          <Crosshair size={18} />
-          <span className="sr-only">BossFlow</span>
-        </button>
+      <aside ref={railRef} className={`app-sidebar desktop-rail${railCollapsed ? ' desktop-rail--collapsed' : ''}`} aria-label="Primary navigation">
+        <div className="desktop-rail__header">
+          <button type="button" className="desktop-rail__brand-row" onClick={() => navigateToTab('Dashboard')} title="BossFlow">
+            <span className="desktop-rail__brand"><Crosshair size={17} /></span>
+            {!railCollapsed && <span className="desktop-rail__brand-title">BossFlow</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => setRailCollapsed((v) => !v)}
+            className="desktop-rail__collapse-btn"
+            title={railCollapsed ? '展开导航栏' : '收起导航栏'}
+            aria-label={railCollapsed ? '展开导航栏' : '收起导航栏'}
+          >
+            {railCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+          </button>
+        </div>
         <nav className="desktop-rail__nav">
-          <RailButton icon={<LayoutDashboard size={19} />} label={t('nav.dashboard')} active={activeTab === 'Dashboard'} onClick={() => navigateToTab('Dashboard')} />
-          <div className="desktop-rail__group">
-            <RailButton icon={<Briefcase size={19} />} label={t('nav.stages.discovery')} active={discoveryActive} expanded={activeRailMenu === 'discovery'} onClick={() => setActiveRailMenu((current) => current === 'discovery' ? null : 'discovery')} />
-            {activeRailMenu === 'discovery' && renderRailFlyout('discovery')}
-          </div>
-          <RailButton icon={<Inbox size={19} />} label={t('nav.pipeline')} active={activeTab === 'Pipeline'} onClick={() => navigateToTab('Pipeline')} />
-          <div className="desktop-rail__group">
-            <RailButton icon={<FileText size={19} />} label={t('nav.stages.materials')} active={materialsActive} expanded={activeRailMenu === 'materials'} onClick={() => setActiveRailMenu((current) => current === 'materials' ? null : 'materials')} />
-            {activeRailMenu === 'materials' && renderRailFlyout('materials')}
-          </div>
-          <div className="desktop-rail__group">
-            <RailButton icon={<MessageSquareText size={19} />} label={t('nav.stages.interview')} active={interviewActive} expanded={activeRailMenu === 'interview'} onClick={() => setActiveRailMenu((current) => current === 'interview' ? null : 'interview')} />
-            {activeRailMenu === 'interview' && renderRailFlyout('interview')}
-          </div>
+          <RailButton icon={<LayoutDashboard size={17} />} label={t('nav.dashboard')} active={activeTab === 'Dashboard'} onClick={() => navigateToTab('Dashboard')} />
+          <RailButton
+            icon={<Briefcase size={17} />}
+            label={t('nav.stages.discovery')}
+            active={discoveryActive}
+            badge={accountActivityNewCount || undefined}
+            badgeAlert={Boolean(accountActivityNewCount)}
+            onClick={() => navigateToTab('Jobs')}
+          />
+          <RailButton
+            icon={<Globe size={17} />}
+            label="招聘官网"
+            active={activeTab === 'CareerSites'}
+            badge={officialJobsCount || undefined}
+            onClick={() => navigateToTab('CareerSites')}
+          />
+          <RailButton
+            icon={<Inbox size={17} />}
+            label={t('nav.pipeline')}
+            active={activeTab === 'Pipeline'}
+            badge={pendingPipelineCount || undefined}
+            onClick={() => navigateToTab('Pipeline')}
+          />
+          <RailButton
+            icon={<UserRound size={17} />}
+            label={t('nav.personalResume')}
+            active={resumeActive}
+            onClick={() => navigateToTab('PersonalResume')}
+          />
+          <RailButton
+            icon={<FileCheck2 size={17} />}
+            label={t('nav.evidence')}
+            active={activeTab === 'Evidence'}
+            onClick={() => navigateToTab('Evidence')}
+          />
+          <RailButton
+            icon={<BookOpenText size={17} />}
+            label={t('nav.stages.interview')}
+            active={interviewActive}
+            onClick={() => navigateToTab('Story')}
+          />
         </nav>
         <div className="desktop-rail__footer">
-          <RailButton icon={<SettingsIcon size={19} />} label={t('nav.settings')} active={activeTab === 'Settings'} onClick={() => navigateToTab('Settings')} />
+          <RailButton
+            icon={<Terminal size={16} />}
+            label={t('nav.logs')}
+            active={logsDrawerOpen || activeTab === 'Logs'}
+            pulseDot={boss.isRunning}
+            onClick={() => setLogsDrawerOpen((v) => !v)}
+          />
+          <RailButton icon={<SettingsIcon size={16} />} label={t('nav.settings')} active={activeTab === 'Settings'} onClick={() => navigateToTab('Settings')} />
           <ThemePicker />
         </div>
       </aside>
@@ -469,8 +593,9 @@ export default function App() {
               </span>
             </button>
             <div className="desktop-titlebar__secondary-controls">
-            <button type="button" onClick={() => navigateToTab('Logs')} className="desktop-titlebar__icon-button" title={t('header.viewLogs')} aria-label={t('header.viewLogs')}>
+            <button type="button" onClick={() => setLogsDrawerOpen((v) => !v)} className="desktop-titlebar__icon-button relative" title={t('header.viewLogs')} aria-label={t('header.viewLogs')}>
               <Terminal size={15} />
+              {boss.isRunning && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />}
             </button>
             {!boss.isRunning ? (
               <button data-guide-target="start-crawl" onClick={startCrawl} disabled={!boss.config || boss.loading} className="desktop-titlebar__primary-action">
@@ -580,6 +705,8 @@ export default function App() {
           />
         )}
 
+        {renderWorkspaceSubNav()}
+
         <main className="app-main flex-1 overflow-auto bg-zinc-950 p-4 lg:p-5">
           <div className={isWideWorkspace ? 'h-full w-full min-w-0' : 'max-w-6xl mx-auto h-full'}>
             <Suspense fallback={<PageLoading label={currentLanguage.startsWith('zh') ? '加载页面...' : 'Loading page...'} />}>
@@ -670,6 +797,34 @@ export default function App() {
                   taskStatus={boss.status}
                   onStartBatchAutoGreeting={boss.startBatchAutoGreeting}
                   onStopTask={() => { void boss.stopTask(); }}
+                  onShowNotice={boss.showNotice}
+                  onOpenCareerSites={() => navigateToTab('CareerSites')}
+                  externalSourceFilter={jobsSourcePreset}
+                  onExternalSourceFilterApplied={() => setJobsSourcePreset('')}
+                />
+              )}
+              {activeTab === 'CareerSites' && (
+                <CareerSites
+                  project={boss.project}
+                  jobs={boss.jobs}
+                  pipeline={boss.pipeline}
+                  taskRunning={boss.isRunning}
+                  taskStatus={boss.status}
+                  onStopTask={() => { void boss.stopTask(); }}
+                  onRefreshJobs={() => { void boss.refreshJobs(); }}
+                  onAddToPipeline={(job, autoFineReview) => {
+                    void boss.addJobsToPipeline([job.id], autoFineReview);
+                  }}
+                  onOpenPipelineItem={(sourceKey) => {
+                    setDashboardTargetRequestId((value) => value + 1);
+                    setSelectedPipelineKey(sourceKey);
+                    navigateToTab('Pipeline');
+                  }}
+                  onOpenMatchingRules={() => navigateToTab('MatchingRules')}
+                  onOpenJobsForSource={(src) => {
+                    setJobsSourcePreset(src);
+                    navigateToTab('Jobs');
+                  }}
                   onShowNotice={boss.showNotice}
                 />
               )}
@@ -842,6 +997,114 @@ export default function App() {
             </Suspense>
           </div>
         </main>
+
+        {commonErrorAlert && (
+          <div
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 px-4 backdrop-blur-[1px]"
+            onClick={() => setCommonErrorAlert(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-xl border border-red-900/50 bg-zinc-950 p-5 shadow-2xl"
+              role="alertdialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-red-900/50 bg-red-950/40 text-red-400">
+                    <AlertTriangle size={18} />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-semibold text-zinc-100">{commonErrorAlert.title}</h3>
+                    <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                      {commonErrorAlert.description}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCommonErrorAlert(null)}
+                  className="rounded p-1 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+                  aria-label="关闭提示"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              {commonErrorAlert.rawDetail && (
+                <div className="mt-3 max-h-24 overflow-y-auto break-all rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2 font-mono text-[11px] leading-relaxed text-zinc-400">
+                  {commonErrorAlert.rawDetail}
+                </div>
+              )}
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCommonErrorAlert(null)}
+                  className="career-btn"
+                >
+                  我知道了
+                </button>
+                {commonErrorAlert.action && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const action = commonErrorAlert.action;
+                      setCommonErrorAlert(null);
+                      if (action === 'settings') navigateToTab('Settings');
+                      else if (action === 'scope') navigateToTab('Scope');
+                      else if (action === 'logs') setLogsDrawerOpen(true);
+                    }}
+                    className="career-btn career-btn--primary"
+                  >
+                    {commonErrorAlert.actionLabel || '前往处理'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {logsDrawerOpen && (
+          <>
+            <div className="logs-drawer-backdrop" onClick={() => setLogsDrawerOpen(false)} />
+            <aside className="logs-drawer" role="dialog" aria-label={t('nav.logs')}>
+              <div className="logs-drawer__header">
+                <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                  <Terminal size={15} className="text-indigo-400" />
+                  <span>{t('nav.logs')}</span>
+                  <StatusBadge status={boss.status} />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLogsDrawerOpen(false);
+                      navigateToTab('Logs');
+                    }}
+                    className="desktop-titlebar__icon-button"
+                    title="全屏查看日志页"
+                    aria-label="全屏查看日志页"
+                  >
+                    <Maximize2 size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogsDrawerOpen(false)}
+                    className="desktop-titlebar__icon-button"
+                    title="收起日志抽屉"
+                    aria-label="收起日志抽屉"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 p-3">
+                <Suspense fallback={<PageLoading label="加载日志…" />}>
+                  <Logs status={boss.status} logs={boss.parsedLogs} />
+                </Suspense>
+              </div>
+            </aside>
+          </>
+        )}
       </div>
     </div>
   );

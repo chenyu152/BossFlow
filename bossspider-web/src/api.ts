@@ -1,3 +1,4 @@
+import { emitCommonErrorAlert } from './utils/commonErrors';
 import type {
   AutomationResponse,
   AccountActivityImportResponse,
@@ -7,6 +8,8 @@ import type {
   AutomationRun,
   AutomationSchedule,
   AutomationScheduleInput,
+  CareerConnectorType,
+  CareerSitesResponse,
   ConfigPayload,
   CvDocumentResponse,
   CvStatusResponse,
@@ -49,6 +52,8 @@ import type {
   LlmEvaluatePipelineResponse,
   LlmSettingsStatus,
   LoginState,
+  OfficialApplyAiFillResponse,
+  OfficialApplyInspectionResponse,
   PipelineBatchDeleteResponse,
   PipelineDeleteResponse,
   PipelinePinResponse,
@@ -96,6 +101,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     if (message.includes('Missing LLM API key')) {
       window.dispatchEvent(new Event('bossflow:llm-settings-required'));
+    } else {
+      emitCommonErrorAlert(message);
     }
     throw new Error(message);
   }
@@ -908,5 +915,74 @@ export const bossApi = {
 
   exportJobsUrl(project: string, search = '') {
     return `${API_BASE}/api/jobs/export?project=${encodeURIComponent(project)}&q=${encodeURIComponent(search)}`;
+  },
+
+  getCareerSites(project: string) {
+    return request<CareerSitesResponse>(`/api/career-sites?project=${encodeURIComponent(project)}`);
+  },
+
+  saveCareerSite(body: {
+    project: string;
+    id?: string;
+    name: string;
+    company: string;
+    connector?: CareerConnectorType;
+    listUrl: string;
+    enabled?: boolean;
+    useDirectionKeywords?: boolean;
+    useDirectionCities?: boolean;
+    maxItemsPerSync?: number;
+  }) {
+    return request<CareerSitesResponse & { ok: boolean }>('/api/career-sites', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteCareerSite(project: string, siteId: string) {
+    return request<CareerSitesResponse & { ok: boolean }>(
+      `/api/career-sites/${encodeURIComponent(siteId)}?project=${encodeURIComponent(project)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  syncCareerSites(body: { project: string; siteIds?: string[]; headless?: boolean }) {
+    return request<{ ok: boolean; status: string; siteCount: number }>('/api/career-sites/sync', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  saveCareerSiteSchedule(body: {
+    project: string;
+    enabled: boolean;
+    mode: 'daily_time' | 'interval_hours';
+    timeOfDay: string;
+    intervalHours: number;
+  }) {
+    return request<CareerSitesResponse & { ok: boolean }>('/api/career-sites/schedule', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  openOfficialApply(body: {
+    project?: string;
+    jobId?: number | null;
+    sourceKey?: string;
+    url?: string;
+    recheckOnly?: boolean;
+  }) {
+    return request<OfficialApplyInspectionResponse>('/api/career-sites/apply/open', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  aiFillOfficialApply(body: { project?: string; jobId?: number | null; sourceKey?: string }) {
+    return request<OfficialApplyAiFillResponse>('/api/career-sites/apply/ai-fill', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 };

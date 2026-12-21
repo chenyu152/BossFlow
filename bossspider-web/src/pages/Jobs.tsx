@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownWideNarrow, ArrowUpRight, CheckCircle2, CheckSquare, Download, Funnel, ListPlus, Loader2, MessageSquareText, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Wand2, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpRight, CheckCircle2, CheckSquare, Download, ExternalLink, Funnel, Globe, ListPlus, Loader2, MessageSquareText, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Wand2, X } from 'lucide-react';
 import { useAppTranslation } from '../i18n';
 import { bossApi } from '../api';
 import { BatchAutoGreetingDialog, describeBusyBrowserTask, type BatchGreetingCandidate } from '../components/BatchAutoGreetingDialog';
 import { DetailItem } from '../components/DetailItem';
 import { JobDescription } from '../components/JobDescription';
+import { OfficialApplyModal, type OfficialApplyTarget } from '../components/OfficialApplyModal';
 import type { BatchAutoGreetingRequest, BatchAutoGreetingResponse, Job, PipelineItem, PipelineResponse, Status } from '../types';
 
 function parseTime(value?: string) {
@@ -40,6 +41,9 @@ export function Jobs({
   onStartBatchAutoGreeting,
   onStopTask,
   onShowNotice,
+  onOpenCareerSites,
+  externalSourceFilter,
+  onExternalSourceFilterApplied,
 }: {
   project: string;
   jobs: Job[];
@@ -67,12 +71,16 @@ export function Jobs({
   onStartBatchAutoGreeting?: (body: BatchAutoGreetingRequest) => Promise<BatchAutoGreetingResponse | null>;
   onStopTask?: () => void;
   onShowNotice?: (message: string) => void;
+  onOpenCareerSites?: () => void;
+  externalSourceFilter?: string;
+  onExternalSourceFilterApplied?: () => void;
 }) {
   const { t } = useAppTranslation();
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
+  const [sourceFilter, setSourceFilter] = useState('all');
   const [cityFilter, setCityFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [scoreFilter, setScoreFilter] = useState('all');
@@ -84,6 +92,7 @@ export function Jobs({
   const [hideInPipeline, setHideInPipeline] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [showAddDialog, setShowAddDialog] = useState(false);
+  const [officialApplyTarget, setOfficialApplyTarget] = useState<OfficialApplyTarget | null>(null);
   const [batchGreetTargets, setBatchGreetTargets] = useState<Job[] | null>(null);
   const [addForm, setAddForm] = useState({ title: '', company: '', city: '', salary: '', exp: '', edu: '', desc: '', url: '' });
   const [autoFineReview, setAutoFineReview] = useState(() => (
@@ -111,6 +120,16 @@ export function Jobs({
     () => Array.from(new Set(jobs.map((job) => job.city).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN')),
     [jobs],
   );
+  const officialSourceOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const job of jobs) {
+      if (job.isOfficial && job.source) {
+        map.set(job.source, job.sourceLabel || `${job.company}官网`);
+      }
+    }
+    return Array.from(map.entries());
+  }, [jobs]);
+  const officialJobCount = useMemo(() => jobs.filter((job) => job.isOfficial).length, [jobs]);
   const categoryOptions = useMemo(
     () => Array.from(new Set(jobs.flatMap((job) => job.cats.length ? job.cats : [job.tier]).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN')),
     [jobs],
@@ -173,7 +192,8 @@ export function Jobs({
     return { communicated: true, stage, label, badgeClass, detail: srcText };
   };
 
-  const hasActiveFilters = cityFilter !== 'all'
+  const hasActiveFilters = sourceFilter !== 'all'
+    || cityFilter !== 'all'
     || categoryFilter !== 'all'
     || scoreFilter !== 'all'
     || experienceFilter !== 'all'
@@ -183,6 +203,7 @@ export function Jobs({
     || hideInPipeline
     || Boolean(minAvgFilter);
   const activeFilterCount = [
+    sourceFilter !== 'all',
     cityFilter !== 'all',
     categoryFilter !== 'all',
     scoreFilter !== 'all',
@@ -222,6 +243,9 @@ export function Jobs({
   const filteredJobs = useMemo(() => {
     const minAvg = Number(minAvgFilter);
     return jobs.filter((job) => {
+      if (sourceFilter === 'boss' && job.isOfficial) return false;
+      if (sourceFilter === 'official' && !job.isOfficial) return false;
+      if (sourceFilter.startsWith('official:') && job.source !== sourceFilter) return false;
       const pipeEntry = pipelineLookup.find(job);
       const isComm = Boolean(
         job.communicated
@@ -243,7 +267,7 @@ export function Jobs({
       if (scoreFilter === 'weak' && ((job.score ?? 0) >= 3.5 || !job.score)) return false;
       return true;
     });
-  }, [categoryFilter, cityFilter, commFilter, educationFilter, experienceFilter, hideInPipeline, jobs, minAvgFilter, pipelineLookup, scoreFilter]);
+  }, [categoryFilter, cityFilter, commFilter, educationFilter, experienceFilter, hideInPipeline, jobs, minAvgFilter, pipelineLookup, scoreFilter, sourceFilter]);
 
   const displayJobs = useMemo(() => {
     if (sortByScore) return [...filteredJobs].sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
@@ -266,12 +290,20 @@ export function Jobs({
   const scoringSelected = selectedJobs.some((job) => scoringSet.has(job.id));
 
   useEffect(() => {
+    if (!externalSourceFilter) return;
+    setFiltersOpen(true);
+    setSourceFilter(externalSourceFilter);
+    onExternalSourceFilterApplied?.();
+  }, [externalSourceFilter, onExternalSourceFilterApplied]);
+
+  useEffect(() => {
     if (!selectedJobId || !targetRequestId) return;
     const targetKey = `${targetRequestId}:${selectedJobId}`;
     if (appliedTargetRef.current === targetKey) return;
     const job = jobs.find((item) => item.id === selectedJobId);
     if (!job) return;
     appliedTargetRef.current = targetKey;
+    setSourceFilter('all');
     setCityFilter('all');
     setCategoryFilter('all');
     setScoreFilter('all');
@@ -281,6 +313,13 @@ export function Jobs({
     setMinAvgFilter('');
     setSelectedJob(job);
   }, [jobs, selectedJobId, targetRequestId]);
+
+  useEffect(() => {
+    if (!externalSourceFilter) return;
+    setFiltersOpen(true);
+    setSourceFilter(externalSourceFilter);
+    onExternalSourceFilterApplied?.();
+  }, [externalSourceFilter, onExternalSourceFilterApplied]);
 
   useEffect(() => {
     if (!selectedJobId || !targetRequestId) return;
@@ -303,7 +342,7 @@ export function Jobs({
 
   useEffect(() => {
     setPage(1);
-  }, [search, sortByScore, pageSize, cityFilter, categoryFilter, scoreFilter, experienceFilter, educationFilter, commFilter, updateTimeSort, minAvgFilter, hideInPipeline]);
+  }, [search, sortByScore, pageSize, sourceFilter, cityFilter, categoryFilter, scoreFilter, experienceFilter, educationFilter, commFilter, updateTimeSort, minAvgFilter, hideInPipeline]);
 
   useEffect(() => {
     setPage((current) => Math.min(current, totalPages));
@@ -350,6 +389,7 @@ export function Jobs({
   };
 
   const clearFilters = () => {
+    setSourceFilter('all');
     setCityFilter('all');
     setCategoryFilter('all');
     setScoreFilter('all');
@@ -516,6 +556,20 @@ export function Jobs({
           <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('bossflow:open-account-activity'))} className="relative inline-flex items-center gap-1.5 rounded border border-indigo-700/70 px-2.5 py-1.5 text-xs text-indigo-300 hover:bg-indigo-950/40" aria-label="BOSS 记录">
             <ListPlus size={14} />BOSS 记录{Boolean(accountActivityNewCount) && <span className="absolute -right-2 -top-2 rounded-full bg-rose-500 px-1.5 text-[10px] leading-4 text-white">{accountActivityNewCount! > 99 ? '99+' : accountActivityNewCount}</span>}
           </button>
+          {onOpenCareerSites && (
+            <button
+              type="button"
+              onClick={onOpenCareerSites}
+              className="inline-flex items-center gap-1.5 rounded border border-sky-700/70 bg-sky-950/20 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-950/45 transition-colors"
+              title="前往「官网监测」页面管理各大厂招聘官网卡片"
+            >
+              <Globe size={14} />
+              <span>招聘官网</span>
+              {officialJobCount > 0 && (
+                <span className="rounded bg-sky-500/20 px-1.5 py-0.2 text-[10px] text-sky-200">{officialJobCount}</span>
+              )}
+            </button>
+          )}
           <span className="text-xs text-zinc-500">
             {jobs.length >= total ? `${t('jobs.allJobs')} ${total.toLocaleString()}` : `${jobs.length.toLocaleString()} / ${total.toLocaleString()}`}
           </span>
@@ -628,6 +682,18 @@ export function Jobs({
       {filtersOpen && (
         <div className="jobs-filterbar mb-3 flex flex-wrap items-center gap-2 rounded-md border border-zinc-800 bg-zinc-900/20 p-2 text-xs">
           <select
+            value={sourceFilter}
+            onChange={(event) => setSourceFilter(event.target.value)}
+            className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-300 outline-none focus:border-indigo-600"
+          >
+            <option value="all">全部来源</option>
+            <option value="boss">BOSS直聘</option>
+            <option value="official">全部官网岗位{officialJobCount > 0 ? ` (${officialJobCount})` : ''}</option>
+            {officialSourceOptions.map(([srcKey, srcLabel]) => (
+              <option key={srcKey} value={srcKey}>{srcLabel}</option>
+            ))}
+          </select>
+          <select
             value={cityFilter}
             onChange={(event) => setCityFilter(event.target.value)}
             className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-300 outline-none focus:border-indigo-600"
@@ -721,7 +787,9 @@ export function Jobs({
             <span>
               {taskStatus === 'auto-greeting'
                 ? '批量自动打招呼运行中 · 正在浏览器中逐个沟通并每 6 秒实时同步沟通标记（已聊过自动跳过）'
-                : `采集中 · 新抓取岗位正在实时流式入库并自动完成本地粗筛${autoShortlist ? '（高匹配岗位自动入候选并后台自动精评）' : ''}`}
+                : taskStatus === 'career-sync'
+                  ? `招聘官网新岗位巡检中 · 自动复用当前方向过滤无关岗位，命中岗位实时入库并粗筛${autoShortlist ? '（高匹配自动入候选并精评）' : ''}`
+                  : `采集中 · 新抓取岗位正在实时流式入库并自动完成本地粗筛${autoShortlist ? '（高匹配岗位自动入候选并后台自动精评）' : ''}`}
             </span>
           </div>
           <div className="flex items-center gap-3">
@@ -849,9 +917,16 @@ export function Jobs({
                   </td>
                   <td className="px-3.5 py-2.5">
                     <div className="text-zinc-200 truncate" title={job.company}>{job.company}</div>
-                    {meaningfulCat && (
-                      <div className="mt-0.5">
-                        <span className="jobs-category-badge text-[10px]" title={meaningfulCat}>{meaningfulCat}</span>
+                    {(job.isOfficial || meaningfulCat) && (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                        {job.isOfficial && (
+                          <span className="inline-flex items-center rounded border border-sky-800/70 bg-sky-950/35 px-1.5 py-0.2 text-[10px] font-medium text-sky-300">
+                            {job.sourceLabel || '官网'}
+                          </span>
+                        )}
+                        {meaningfulCat && (
+                          <span className="jobs-category-badge text-[10px]" title={meaningfulCat}>{meaningfulCat}</span>
+                        )}
                       </div>
                     )}
                   </td>
@@ -964,16 +1039,37 @@ export function Jobs({
                   <ListPlus size={15} />
                   {t('jobs.addToPipeline')}
                 </button>
-                {onStartBatchAutoGreeting && !getJobCommInfo(selectedJob, pipelineLookup.find(selectedJob)).communicated && observedStatusOf(selectedJob) !== 'closed_observed' && (
-                  <button
-                    type="button"
-                    onClick={() => openBatchGreetingWithCheck([selectedJob])}
-                    className={`flex items-center justify-center gap-1.5 rounded px-3 py-2 text-sm font-medium text-white transition-colors ${taskRunning ? 'bg-emerald-600/80 hover:bg-emerald-600' : 'bg-emerald-600 hover:bg-emerald-500'}`}
-                    title={taskRunning ? describeBusyBrowserTask(taskStatus) : '对该岗位自动发起打招呼（未精评时触发 BOSS 默认招呼语）'}
-                  >
-                    <Send size={14} />
-                    <span>自动打招呼</span>
-                  </button>
+                {selectedJob.isOfficial ? (
+                  selectedJob.url && (
+                    <button
+                      type="button"
+                      onClick={() => setOfficialApplyTarget({
+                        project,
+                        jobId: selectedJob.id,
+                        sourceKey: pipelineLookup.find(selectedJob)?.sourceKey || '',
+                        title: selectedJob.title,
+                        company: selectedJob.company,
+                        url: selectedJob.url,
+                      })}
+                      className="flex items-center justify-center gap-1.5 rounded bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 transition-colors"
+                      title="在浏览器打开该企业招聘官网投递页面；未登录可自行登录，若有未填项会提示是否按需使用 AI 辅助填写"
+                    >
+                      <ExternalLink size={14} />
+                      <span>投递简历</span>
+                    </button>
+                  )
+                ) : (
+                  onStartBatchAutoGreeting && !getJobCommInfo(selectedJob, pipelineLookup.find(selectedJob)).communicated && observedStatusOf(selectedJob) !== 'closed_observed' && (
+                    <button
+                      type="button"
+                      onClick={() => openBatchGreetingWithCheck([selectedJob])}
+                      className={`flex items-center justify-center gap-1.5 rounded px-3 py-2 text-sm font-medium text-white transition-colors ${taskRunning ? 'bg-emerald-600/80 hover:bg-emerald-600' : 'bg-emerald-600 hover:bg-emerald-500'}`}
+                      title={taskRunning ? describeBusyBrowserTask(taskStatus) : '对该岗位自动发起打招呼（未精评时触发 BOSS 默认招呼语）'}
+                    >
+                      <Send size={14} />
+                      <span>自动打招呼</span>
+                    </button>
+                  )
                 )}
               </div>
               <label className="flex cursor-pointer items-start gap-2 rounded border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs text-zinc-400">
@@ -1134,6 +1230,24 @@ export function Jobs({
           candidates={batchDialogCandidates}
           onClose={() => setBatchGreetTargets(null)}
           onStart={onStartBatchAutoGreeting}
+        />
+      )}
+      {officialApplyTarget && (
+        <OfficialApplyModal
+          target={officialApplyTarget}
+          onClose={() => setOfficialApplyTarget(null)}
+          onShowNotice={onShowNotice}
+          onMarkSubmitted={async () => {
+            let sk = officialApplyTarget.sourceKey;
+            if (!sk && officialApplyTarget.jobId != null) {
+              await bossApi.addJobsToPipeline(project, [officialApplyTarget.jobId]);
+              sk = `${project}:${officialApplyTarget.jobId}`;
+            }
+            if (sk) {
+              await bossApi.updatePipelineStatus(sk, 'resume_sent');
+            }
+            onRefresh();
+          }}
         />
       )}
     </div>

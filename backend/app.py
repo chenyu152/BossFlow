@@ -13,6 +13,13 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from backend.schemas.automation import AutomationScheduleInput, AutomationScheduleUpdate
 from backend.schemas.account_activity import AccountActivityImportRequest, AccountActivitySyncRequest
+from backend.schemas.career_sites import (
+    CareerSiteScheduleUpdateRequest,
+    CareerSiteSyncRequest,
+    CareerSiteUpsertRequest,
+    OfficialApplyAiFillRequest,
+    OfficialApplyOpenRequest,
+)
 from backend.schemas.config import ConfigUpdate, CrawlRequest, ProcessPartialRequest
 from backend.schemas.cv import (
     CapabilityDecisionRequest,
@@ -70,7 +77,16 @@ from backend.mcp_security import DesktopRuntimeTokenMiddleware, McpSecurityMiddl
 from backend.mcp_server import create_bossflow_mcp
 from backend.services.automation_service import AutomationService
 from backend.services.account_activity_service import import_account_activity, list_account_activity, start_account_activity_sync
+from backend.services.career_site_service import (
+    CareerSiteScheduler,
+    delete_career_site,
+    list_career_sites,
+    start_career_site_sync_task,
+    update_career_site_schedule,
+    upsert_career_site,
+)
 from backend.services.crawler_service import process_partial_task, start_crawl_task, start_login_task
+from backend.services.official_apply_service import ai_assist_fill_official_form, open_official_apply_session
 from backend.services.cv_service import create_cv_from_template, cv_status, read_cv_document, reuse_sibling_cv, save_cv_document
 from backend.services.evidence_service import (
     apply_resume_capability_import,
@@ -167,16 +183,19 @@ _runtime_token = os.environ.get("BOSSFLOW_RUNTIME_TOKEN", "")
 _agent_token = os.environ.get("BOSSFLOW_AGENT_TOKEN", "")
 task_manager = TaskManager()
 automation_service = AutomationService(task_manager)
+career_site_scheduler = CareerSiteScheduler(task_manager)
 bossflow_mcp = create_bossflow_mcp(task_manager)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     automation_service.start()
+    career_site_scheduler.start()
     try:
         async with bossflow_mcp.session_manager.run():
             yield
     finally:
+        career_site_scheduler.stop()
         automation_service.stop()
 
 
@@ -436,11 +455,48 @@ def parse_status():
 def get_jobs(
     project: Optional[str] = None,
     q: str = "",
+    source: str = "",
     limit: int = Query(default=20000, ge=1, le=20000),
     offset: int = Query(default=0, ge=0),
 ):
     with project_workspace(_workspace_project(project)):
-        return query_jobs(resolve_project(project), q.strip(), limit, offset)
+        sources = [source.strip()] if source.strip() else None
+        return query_jobs(resolve_project(project), q.strip(), limit, offset, sources=sources)
+
+
+@app.get("/api/career-sites")
+def get_career_sites(project: Optional[str] = None):
+    return list_career_sites(project or default_project_name())
+
+
+@app.post("/api/career-sites")
+def save_career_site(payload: CareerSiteUpsertRequest):
+    return upsert_career_site(payload)
+
+
+@app.delete("/api/career-sites/{site_id}")
+def remove_career_site(site_id: str, project: Optional[str] = None):
+    return delete_career_site(project or default_project_name(), site_id)
+
+
+@app.post("/api/career-sites/sync")
+def sync_career_sites(payload: CareerSiteSyncRequest):
+    return start_career_site_sync_task(payload, task_manager)
+
+
+@app.put("/api/career-sites/schedule")
+def save_career_site_schedule(payload: CareerSiteScheduleUpdateRequest):
+    return update_career_site_schedule(payload)
+
+
+@app.post("/api/career-sites/apply/open")
+def open_official_apply(payload: OfficialApplyOpenRequest):
+    return open_official_apply_session(payload)
+
+
+@app.post("/api/career-sites/apply/ai-fill")
+def ai_fill_official_apply(payload: OfficialApplyAiFillRequest):
+    return ai_assist_fill_official_form(payload)
 
 
 @app.get("/api/jobs/export")

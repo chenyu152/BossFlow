@@ -243,9 +243,9 @@ export function EvidenceDecisionDialog({
                 className="mt-0.5 accent-indigo-500"
               />
               <span>
-                <strong className="font-medium text-zinc-100">同步沉淀到案例记忆库（Obsidian Markdown）</strong>
+                <strong className="font-medium text-zinc-100">顺手保存到面试案例</strong>
                 <span className="mt-0.5 block text-[11px] text-zinc-500">
-                  自动将该经历事实写入本地 `.md` 记忆库并关联 `{requirement.canonicalKey}` 能力标签，供后续面试与 Agent 长期复用。
+                  将该经历保存为一篇本地案例笔记（<code>.md</code>），方便后续准备面试时直接查看和复用。
                 </span>
               </span>
             </label>

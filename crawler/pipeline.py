@@ -323,6 +323,8 @@ def process_one(
 
     url = str(raw.get('url') or '').strip()
 
+    custom_key = str(raw.get('_key') or '').strip()
+    custom_source = str(raw.get('_source') or '').strip()
     result = {
         'title': title,
         'company': company,
@@ -336,11 +338,13 @@ def process_one(
         'kw': kw,
         'admission': decision,
         'desc': desc,
-        '_key': dedup_key({'title': title, 'company': company, 'city': city}),
+        '_key': custom_key or dedup_key({'title': title, 'company': company, 'city': city}),
         'security_id': str(raw.get('security_id') or '').strip(),
         '_date': date.today().isoformat(),
         '_crawled_at': datetime.now().strftime('%Y-%m-%d %H:%M'),
     }
+    if custom_source:
+        result['_source'] = custom_source
     if url:
         result['url'] = url
     return result

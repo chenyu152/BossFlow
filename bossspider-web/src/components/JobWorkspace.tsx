@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Circle,
   Clipboard,
+  ExternalLink,
   FileText,
   Loader2,
   MessageSquareText,
@@ -22,6 +23,7 @@ import { DetailItem } from './DetailItem';
 import { EvidenceDetailDrawer } from './EvidenceDetailDrawer';
 import { EvidenceDecisionDialog, type EvidenceDecisionInput } from './EvidenceDecisionDialog';
 import { JobDescription } from './JobDescription';
+import { OfficialApplyModal } from './OfficialApplyModal';
 import type {
   DecisionStatus,
   EvidenceClassification,
@@ -317,6 +319,14 @@ export function JobWorkspace({
   const [confirmingEvidenceIds, setConfirmingEvidenceIds] = useState<string[]>([]);
   const [workspaceEvidenceError, setWorkspaceEvidenceError] = useState('');
   const [selectedEvidenceId, setSelectedEvidenceId] = useState('');
+  const [showOfficialApplyModal, setShowOfficialApplyModal] = useState(false);
+  const effectiveUrl = job?.url || item.url || '';
+  const isOfficialJob = Boolean(
+    item.isOfficial
+    || job?.isOfficial
+    || (effectiveUrl.startsWith('http') && !effectiveUrl.toLowerCase().includes('zhipin.com')),
+  );
+  const officialSourceLabel = item.sourceLabel || job?.sourceLabel || `${item.company}官网`;
   const materialReadyCount = [
     item.reportPath,
     item.resumeSuggestionPath,
@@ -461,6 +471,7 @@ export function JobWorkspace({
     setWorkspaceEvidenceError('');
     setGreetingPreflight(null);
     setGreetingActionError('');
+    setShowOfficialApplyModal(false);
   }, [item.sourceKey]);
 
   useEffect(() => {
@@ -824,6 +835,11 @@ export function JobWorkspace({
               <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-300">
                 {statusOptions.find((option) => option.value === item.decisionStatus)?.label || item.decisionStatus}
               </span>
+              {isOfficialJob && (
+                <span className="rounded border border-sky-800/70 bg-sky-950/35 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+                  {officialSourceLabel}
+                </span>
+              )}
               {(item.liveStatus === 'closed' || job?.liveStatus === 'closed') && (
                 <span className="rounded border border-red-800/70 bg-red-950/35 px-1.5 py-0.5 text-[10px] font-medium text-red-300">
                   已关闭
@@ -944,6 +960,12 @@ export function JobWorkspace({
                     <ActionButton onClick={onViewReport} disabled={reportLoading} tone="emerald">
                       {reportLoading ? <Loader2 size={13} className="animate-spin" /> : <BookOpenText size={13} />}
                       {t('pipeline.viewReport')}
+                    </ActionButton>
+                  )}
+                  {isOfficialJob && effectiveUrl && (
+                    <ActionButton onClick={() => setShowOfficialApplyModal(true)} tone="cyan">
+                      <ExternalLink size={13} />
+                      投递简历
                     </ActionButton>
                   )}
                 </div>
@@ -1475,6 +1497,49 @@ export function JobWorkspace({
                 </ActionButton>
               )}
             </Section>
+            {isOfficialJob ? (
+              <Section title="官网投递简历">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-900/50 px-3 py-2">
+                    <div className="text-xs leading-relaxed text-zinc-300">
+                      该岗位来自 <span className="font-medium text-sky-300">{officialSourceLabel}</span>。点击「投递简历」会在浏览器打开官网页面；未登录请自行登录，检测到未填写的表单项时才提示是否由 AI 辅助填写，确认与提交均由你本人操作。
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(['resume_sent', 'replied', 'interviewing'] as DecisionStatus[]).map((stage) => {
+                        const active = item.decisionStatus === stage;
+                        const label = statusOptions.find((o) => o.value === stage)?.label || stage;
+                        return (
+                          <button
+                            key={stage}
+                            type="button"
+                            onClick={() => onStatusChange(stage)}
+                            className={`rounded border px-2 py-0.5 text-[10px] font-medium transition-colors ${active ? 'border-emerald-600 bg-emerald-950/40 text-emerald-300' : 'border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'}`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <ActionButton
+                      onClick={() => setShowOfficialApplyModal(true)}
+                      disabled={!effectiveUrl || item.liveStatus === 'closed'}
+                      tone="cyan"
+                    >
+                      <ExternalLink size={13} />
+                      投递简历
+                    </ActionButton>
+                    {item.decisionStatus !== 'resume_sent' && (
+                      <ActionButton onClick={() => onStatusChange('resume_sent')} tone="emerald">
+                        <CheckCircle2 size={13} />
+                        标记已投递
+                      </ActionButton>
+                    )}
+                  </div>
+                </div>
+              </Section>
+            ) : (
             <Section title={t('jobWorkspace.greeting')}>
               {greetingLoading ? (
                 <div className="flex items-center gap-2 text-sm text-zinc-500">
@@ -1656,6 +1721,7 @@ export function JobWorkspace({
                 </div>
               )}
             </Section>
+            )}
           </div>
         )}
 
@@ -1772,6 +1838,23 @@ export function JobWorkspace({
           overview={evidenceOverview}
           jobLabels={jobLabels}
           onClose={() => setSelectedEvidenceId('')}
+        />
+      )}
+      {showOfficialApplyModal && effectiveUrl && (
+        <OfficialApplyModal
+          target={{
+            project: item.project,
+            jobId: item.jobId,
+            sourceKey: item.sourceKey,
+            title: item.title,
+            company: item.company,
+            url: effectiveUrl,
+          }}
+          onClose={() => setShowOfficialApplyModal(false)}
+          onShowNotice={onShowNotice}
+          onMarkSubmitted={() => {
+            onStatusChange('resume_sent');
+          }}
         />
       )}
     </div>

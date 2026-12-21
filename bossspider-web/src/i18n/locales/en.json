@@ -156,6 +156,7 @@
   "status": {
     "ready": "Ready",
     "crawling": "Crawling",
+    "careerSync": "Official Sync",
     "login": "Logging in",
     "processingPartial": "Processing Partial",
     "liveStatus": "Checking Jobs",

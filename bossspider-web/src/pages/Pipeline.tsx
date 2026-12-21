@@ -942,7 +942,14 @@ export function Pipeline({
                             )}
                             <div className="truncate text-sm font-semibold text-zinc-100" title={item.title}>{item.title}</div>
                           </div>
-                          <div className="mt-1 truncate text-xs text-zinc-400" title={item.company}>{item.company}</div>
+                          <div className="mt-1 flex items-center gap-1.5 text-xs text-zinc-400">
+                            {item.isOfficial && (
+                              <span className="shrink-0 rounded border border-sky-800/70 bg-sky-950/35 px-1.5 py-0.2 text-[10px] font-medium text-sky-300">
+                                {item.sourceLabel || '官网'}
+                              </span>
+                            )}
+                            <span className="truncate" title={item.company}>{item.company}</span>
+                          </div>
                         </div>
                       </div>
                       <span className={`shrink-0 rounded border px-2 py-1 text-[10px] ${statusBadgeClass(item.decisionStatus)}`}>
