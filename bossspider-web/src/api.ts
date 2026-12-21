@@ -20,8 +20,13 @@ import type {
   EvidenceTaskInput,
   EvidenceTasksResponse,
   EvaluatePipelineResponse,
+  BatchAutoGreetingRequest,
+  BatchAutoGreetingResponse,
+  GreetingAutoSendRequest,
+  GreetingAutoSendResponse,
   GreetingDraftResponse,
   GreetingDraftStatus,
+  GreetingEventsResponse,
   GreetingPreflightResponse,
   GreetingPrepareResponse,
   InterviewItemsResponse,
@@ -44,7 +49,9 @@ import type {
   LlmEvaluatePipelineResponse,
   LlmSettingsStatus,
   LoginState,
+  PipelineBatchDeleteResponse,
   PipelineDeleteResponse,
+  PipelinePinResponse,
   PipelineReportResponse,
   PipelineResponse,
   ProficiencyLevel,
@@ -359,6 +366,26 @@ export const bossApi = {
     });
   },
 
+  autoSendGreeting(body: GreetingAutoSendRequest) {
+    return request<GreetingAutoSendResponse>('/api/greetings/auto-send', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  startBatchAutoGreeting(body: BatchAutoGreetingRequest) {
+    return request<BatchAutoGreetingResponse>('/api/greetings/batch-auto', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  getGreetingEvents(project: string, sourceKey = '', limit = 40) {
+    const params = new URLSearchParams({ project, limit: String(limit) });
+    if (sourceKey) params.set('sourceKey', sourceKey);
+    return request<GreetingEventsResponse>(`/api/greetings/events?${params.toString()}`);
+  },
+
   addJobsToPipeline(project: string, jobIds: number[]) {
     return request<PipelineResponse>('/api/pipeline/jobs', {
       method: 'POST',
@@ -405,6 +432,20 @@ export const bossApi = {
     return request<PipelineDeleteResponse>('/api/pipeline/item', {
       method: 'DELETE',
       body: JSON.stringify({ sourceKey }),
+    });
+  },
+
+  batchDeletePipelineItems(sourceKeys: string[]) {
+    return request<PipelineBatchDeleteResponse>('/api/pipeline/batch-delete', {
+      method: 'POST',
+      body: JSON.stringify({ sourceKeys }),
+    });
+  },
+
+  pinPipelineItems(sourceKeys: string[], pinned: boolean) {
+    return request<PipelinePinResponse>('/api/pipeline/pin', {
+      method: 'POST',
+      body: JSON.stringify({ sourceKeys, pinned }),
     });
   },
 

@@ -9,6 +9,7 @@ export function StatusBadge({ status }: { status: Status }) {
     login: { color: 'text-amber-400', bg: 'bg-amber-950', dot: 'bg-amber-500 animate-pulse', labelKey: 'status.login' },
     'processing-partial': { color: 'text-blue-400', bg: 'bg-blue-950', dot: 'bg-blue-500 animate-pulse', labelKey: 'status.processingPartial' },
     'live-status': { color: 'text-cyan-300', bg: 'bg-cyan-950', dot: 'bg-cyan-400 animate-pulse', labelKey: 'status.liveStatus' },
+    'auto-greeting': { color: 'text-emerald-300', bg: 'bg-emerald-950', dot: 'bg-emerald-400 animate-pulse', labelKey: 'status.autoGreeting' },
     stopping: { color: 'text-orange-400', bg: 'bg-orange-950', dot: 'bg-orange-500 animate-pulse', labelKey: 'status.stopping' },
     stopped: { color: 'text-zinc-400', bg: 'bg-zinc-800', dot: 'bg-zinc-500', labelKey: 'status.stopped' },
     failed: { color: 'text-red-400', bg: 'bg-red-950', dot: 'bg-red-500', labelKey: 'status.failed' },

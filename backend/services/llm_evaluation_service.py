@@ -24,6 +24,7 @@ from backend.services.system_settings_service import (
     resolve_active_llm_config,
     resolve_extraction_llm_config,
 )
+from backend.storage.file_lock import exclusive_file_lock
 from backend.storage.paths import BASE_DIR
 from backend.services.workspace_service import workspace_path
 
@@ -168,11 +169,13 @@ def _prompt(job: dict[str, Any], item: dict[str, Any]) -> list[dict[str, str]]:
 只给建议，不直接改写简历。说明哪些 bullet 应该重排或强化，哪些内容需要用户确认事实。
 
 ## F. Boss 打招呼草稿
-严格输出 2 条不同侧重点的短草稿，每条不超过 80 字，必须基于真实匹配点，不得虚构经历。
+严格输出 2 条不同侧重点的短草稿，每条不超过 80 字，必须基于真实简历事实，不得虚构经历：
+- 中高匹配时（有直接或部分命中项）：优先采用高信息密度的显式对位句式——“您好，我有【简历真实经验/成果 A、B】等经验，契合贵司岗位对【JD 核心职责/要求 X、Y】的要求，期待进一步沟通。”
+- 低匹配时（几乎无直接命中项）：严禁把未掌握的 JD 门槛编造为自身经历，改用克制诚恳的“真实底层可迁移经验 + 目标岗位业务切入”句式，并将下方 GREETING_READY 设为 no。
 固定使用以下结构，两个标题和两条消息都必须存在；消息正文不要再添加编号、标签或备选内容：
-### 话术 1（突出最强项目或业务匹配点）
+### 话术 1（经验与岗位核心要求显式对位）
 > 一条可直接使用的消息
-### 话术 2（突出技能组合或岗位兴趣）
+### 话术 2（技术栈或可迁移亮点对位）
 > 一条可直接使用的消息
 
 ## G. 下一步动作
@@ -302,10 +305,12 @@ def _narrative_only_prompt(
 只给调整与前置建议，说明哪些内容需用户确认事实，不直接改写简历。
 
 ## F. Boss 打招呼草稿
-严格输出 2 条不同侧重点的短草稿，每条不超过 80 字，基于真实匹配点：
-### 话术 1（突出最强项目或业务匹配点）
+严格输出 2 条不同侧重点的短草稿，每条不超过 80 字，基于真实简历事实，严禁虚构：
+- 中高匹配时优先使用显式对位句式：“您好，我有【简历真实经验/成果 A、B】等经验，契合贵司岗位对【JD 核心职责/要求 X、Y】的要求，期待进一步沟通。”
+- 低匹配时严禁伪造未掌握门槛，改用“真实可迁移底层经验 + 岗位核心场景兴趣”克制句式（并将 GREETING_READY 设为 no）：
+### 话术 1（经验与岗位核心要求显式对位）
 > 一条可直接使用的消息
-### 话术 2（突出技能组合或岗位兴趣）
+### 话术 2（技术栈或可迁移亮点对位）
 > 一条可直接使用的消息
 
 ## G. 下一步动作
@@ -971,18 +976,71 @@ def synthesize_markdown_from_requirements(
     )
     title = str(job.get("title") or "该岗位").strip()
     company = str(job.get("company") or "贵司").strip()
-    top_skills = [
-        str(r.get("capabilityName") or r.get("label") or "").strip()
-        for r in requirements
-        if isinstance(r, dict) and r.get("coverageStatus") in {"supported", "partial"}
-    ][:3]
-    skill_phrase = "、".join(s for s in top_skills if s)[:28]
+    cv_lower = _read_cv_text(6000).casefold()
 
-    if skill_phrase:
-        g1 = f"您好，看到{company}在招{title}，我在{skill_phrase}方向有实际项目落地经验，与岗位职责很契合，期待进一步沟通。"[:80]
+    def _clean_cap_phrase(text: str, max_len: int = 18) -> str:
+        cleaned = re.sub(r"^(?:负责|主导|参与|熟悉|精通|掌握|具备|拥有)+", "", text).strip()
+        if len(cleaned) <= max_len:
+            return cleaned
+        cut = cleaned[:max_len]
+        # Avoid cutting an English identifier mid-word (e.g. "LangGraph Agen")
+        if re.search(r"[A-Za-z0-9]$", cut) and max_len < len(cleaned) and re.match(r"[A-Za-z0-9]", cleaned[max_len]):
+            trimmed = re.sub(r"\s+[A-Za-z0-9+#.-]*$", "", cut).strip()
+            if trimmed:
+                return trimmed
+        return cut.strip()
+
+    def _cap_hits_cv(cap_text: str) -> bool:
+        if not cv_lower or not cap_text:
+            return False
+        folded = cap_text.casefold()
+        if len(folded) >= 2 and folded in cv_lower:
+            return True
+        en_tokens = [tok.casefold() for tok in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]{1,}", cap_text)]
+        specific_en = [t for t in en_tokens if t not in {"ai", "agent", "llm", "api", "web", "app", "dev"}]
+        if specific_en and any(t in cv_lower for t in specific_en):
+            return True
+        zh_chunks = re.findall(r"[\u4e00-\u9fff]{2,}", cap_text)
+        zh_bigrams = [
+            chunk[i : i + 2]
+            for chunk in zh_chunks
+            for i in range(len(chunk) - 1)
+            if chunk[i : i + 2] not in {"经验", "能力", "相关", "开发", "熟悉", "精通", "负责", "要求", "优先", "具备"}
+        ]
+        if en_tokens and any(t in cv_lower for t in en_tokens) and any(bg in cv_lower for bg in zh_bigrams):
+            return True
+        return sum(1 for bg in set(zh_bigrams) if bg in cv_lower) >= 2
+
+    matched_caps: list[str] = []
+    target_jd_reqs: list[str] = []
+    for r in requirements:
+        if not isinstance(r, dict):
+            continue
+        cap_name = str(r.get("capabilityName") or r.get("label") or "").strip()
+        short_cap = _clean_cap_phrase(cap_name, 18)
+        if not short_cap:
+            continue
+        if r.get("jdRole") == "responsibility" or r.get("importance") == "required":
+            label_phrase = _clean_cap_phrase(str(r.get("label") or cap_name), 18)
+            req_item = label_phrase or short_cap
+            if req_item not in target_jd_reqs:
+                target_jd_reqs.append(req_item)
+        is_hit = r.get("coverageStatus") in {"supported", "partial"} or _cap_hits_cv(cap_name)
+        if is_hit and short_cap not in matched_caps:
+            matched_caps.append(short_cap)
+
+    exp_phrase = "、".join(matched_caps[:2])[:26]
+    req_candidates = [x for x in target_jd_reqs if x not in matched_caps[:2]] or target_jd_reqs
+    req_phrase = "、".join((req_candidates or matched_caps)[:2])[:26]
+
+    if exp_phrase and req_phrase:
+        g1 = f"您好，我有{exp_phrase}等实践经验，契合贵司{title}对{req_phrase}的要求，期待进一步沟通。"[:80]
+        exp_more = "、".join(matched_caps[:3])[:28]
+        g2 = f"您好，关注到{company}在招{title}，我在{exp_more}方向有实际项目落地积累，盼进一步交流。"[:80]
     else:
-        g1 = f"您好，关注到{company}的{title}岗位，我的过往项目方向与贵司核心业务职责较为契合，希望能进一步交流。"[:80]
-    g2 = f"您好，我对贵司{title}方向很感兴趣，已详细阅读岗位职责要求，期待有机会沟通具体业务场景与匹配细节。"[:80]
+        focus_req = target_jd_reqs[0][:18] if target_jd_reqs else "核心业务场景"
+        g1 = f"您好，我具备相关研发与项目落地经验，近期重点深耕{title}方向，希望了解贵司在{focus_req}上的具体期望，盼交流。"[:80]
+        g2 = f"您好，关注到{company}的{title}岗位，已仔细阅读职责要求，期待有机会沟通过往可迁移经验与岗位匹配细节。"[:80]
 
     tips = [
         "在「能力档案」中优先确认核心待核验要求，避免把未写入简历的真实经历遗漏为缺口。",
@@ -1112,9 +1170,6 @@ def llm_evaluate_pipeline_item(source_key: str) -> dict[str, Any]:
                         f"Raw responses were saved to {failed_path}"
                     ),
                 )
-    report_id = _next_report_id()
-    filename = f"{report_id}-{_slug(job.get('company'))}-{_slug(job.get('title'))}-{dt.datetime.now().strftime('%Y-%m-%d')}.md"
-    report_path = REPORTS_DIR / filename
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     cleaned_markdown = _strip_requirement_assessment_block(report_text)
     if not cleaned_markdown.strip():
@@ -1129,7 +1184,11 @@ def llm_evaluate_pipeline_item(source_key: str) -> dict[str, Any]:
                 summary[k] = v
     if not summary.get("jdClarity"):
         summary["jdClarity"] = structure_info["jdClarity"]
-    report_path.write_text(cleaned_markdown, encoding="utf-8")
+    with exclusive_file_lock(REPORTS_DIR / ".report-id.lock"):
+        report_id = _next_report_id()
+        filename = f"{report_id}-{_slug(job.get('company'))}-{_slug(job.get('title'))}-{dt.datetime.now().strftime('%Y-%m-%d')}.md"
+        report_path = REPORTS_DIR / filename
+        report_path.write_text(cleaned_markdown, encoding="utf-8")
     evidence_sync = sync_requirement_assessment(source_key, requirement_assessment)
     # Persist and return the commit-time identities.  Under concurrent fine
     # reviews these may differ from the raw model keys because another review

@@ -418,7 +418,7 @@ export function Dashboard({
           action: t('dashboardTasks.openResume'),
           target: { sourceKey: item.sourceKey },
         });
-      } else if (item.resumeDraftPath && item.decisionStatus !== 'ready_to_greet' && item.decisionStatus !== 'greeted') {
+      } else if (item.resumeDraftPath && !['ready_to_greet', 'greeted', 'replied', 'resume_sent', 'interviewing'].includes(item.decisionStatus)) {
         tasks.push({
           id: `draft:${item.sourceKey}`,
           title: `${item.company} · ${item.title}`,
@@ -748,7 +748,7 @@ export function Dashboard({
                 <span>{t('dashboardTasks.confirmedDone')}</span>
                 <span className="font-medium text-emerald-300">
                   <CheckCircle2 size={13} className="mr-1 inline" />
-                  {allPipelineItems.filter((item) => item.decisionStatus === 'ready_to_greet' || item.decisionStatus === 'greeted').length}
+                  {allPipelineItems.filter((item) => ['ready_to_greet', 'greeted', 'replied', 'resume_sent', 'interviewing'].includes(item.decisionStatus)).length}
                 </span>
               </div>
             </div>

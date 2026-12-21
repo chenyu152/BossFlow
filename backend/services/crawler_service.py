@@ -1,13 +1,16 @@
 import datetime as dt
 import json
 import math
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from backend.schemas.config import ConfigUpdate, CrawlRequest, ProcessPartialRequest
 from backend.services.evaluation_service import score_jobs
-from backend.services.pipeline_service import add_jobs_to_pipeline
+from backend.services.pipeline_service import add_jobs_to_pipeline, find_pipeline_item, update_pipeline_item_metadata
 from backend.services.project_service import find_free_port, save_form_config
 from backend.services.login_state_service import record_login_invalidated, record_login_verified
+from backend.services.system_settings_service import resolve_active_llm_config
 from backend.services.task_service import TaskManager, capture_task_output
 from backend.services.workspace_service import project_workspace
 from crawler.boss import BossCrawler, has_complete_job_detail
@@ -20,8 +23,81 @@ from crawler.db import (
 from crawler.pipeline import MIN_AVG_SALARY_K, process_batch, process_one
 
 
-def _auto_score_and_shortlist(project_name: str, job_ids: list[int], *, auto_shortlist: bool) -> int:
-    """Automatically score newly persisted jobs and optionally shortlist high-fit roles."""
+_AUTO_EVAL_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bossflow-auto-eval")
+_AUTO_EVAL_LOCK = threading.Lock()
+_AUTO_EVAL_IN_FLIGHT: set[str] = set()
+
+
+def enqueue_auto_llm_evaluations(
+    project_name: str,
+    source_keys: list[str],
+    *,
+    task_manager: TaskManager | None = None,
+) -> int:
+    """Run background LLM fine evaluations for newly auto-shortlisted high-fit jobs."""
+    unique_keys = [str(k).strip() for k in dict.fromkeys(source_keys) if str(k).strip()]
+    if not unique_keys:
+        return 0
+    api_key, _, _ = resolve_active_llm_config()
+    if not api_key:
+        if task_manager is not None:
+            task_manager.append_log("  [INFO] 尚未配置 LLM API Key，自动入候选岗位暂跳过后台自动精评")
+        return 0
+
+    to_submit: list[str] = []
+    with _AUTO_EVAL_LOCK:
+        for sk in unique_keys:
+            if sk not in _AUTO_EVAL_IN_FLIGHT:
+                _AUTO_EVAL_IN_FLIGHT.add(sk)
+                to_submit.append(sk)
+
+    if not to_submit:
+        return 0
+
+    with project_workspace(project_name):
+        for sk in to_submit:
+            try:
+                update_pipeline_item_metadata(sk, {"autoEvaluating": True})
+            except Exception:
+                pass
+
+    def _run_one(sk: str) -> None:
+        from backend.services.llm_evaluation_service import llm_evaluate_pipeline_item
+
+        try:
+            with project_workspace(project_name):
+                item = find_pipeline_item(sk) or {}
+                label = f"{item.get('company') or ''} · {item.get('title') or sk}".strip(" ·")
+                res = llm_evaluate_pipeline_item(sk)
+                score = (res.get("summary") or {}).get("score")
+                score_txt = f" ({score:.1f}/5.0)" if isinstance(score, (int, float)) else ""
+                if task_manager is not None:
+                    task_manager.append_log(f"  [LIVE] 高匹配自动精评完成: {label}{score_txt}")
+        except Exception as exc:
+            if task_manager is not None:
+                task_manager.append_log(f"  [WARN] 高匹配自动精评失败 ({sk}): {exc}")
+        finally:
+            try:
+                with project_workspace(project_name):
+                    update_pipeline_item_metadata(sk, {"autoEvaluating": False})
+            except Exception:
+                pass
+            with _AUTO_EVAL_LOCK:
+                _AUTO_EVAL_IN_FLIGHT.discard(sk)
+
+    for sk in to_submit:
+        _AUTO_EVAL_EXECUTOR.submit(_run_one, sk)
+    return len(to_submit)
+
+
+def _auto_score_and_shortlist(
+    project_name: str,
+    job_ids: list[int],
+    *,
+    auto_shortlist: bool,
+    task_manager: TaskManager | None = None,
+) -> int:
+    """Automatically score newly persisted jobs, shortlist high-fit roles, and queue fine review."""
     if not job_ids:
         return 0
     shortlisted = 0
@@ -37,6 +113,9 @@ def _auto_score_and_shortlist(project_name: str, job_ids: list[int], *, auto_sho
                 if high_fit_ids:
                     res = add_jobs_to_pipeline(project_name, high_fit_ids)
                     shortlisted = int(res.get("added") or 0)
+                    added_keys = list(res.get("addedSourceKeys") or [])
+                    if added_keys:
+                        enqueue_auto_llm_evaluations(project_name, added_keys, task_manager=task_manager)
     except Exception as exc:
         print(f"[WARN] 自动粗筛/入候选池跳过: {exc}")
     return shortlisted
@@ -109,9 +188,10 @@ def start_crawl_task(payload: CrawlRequest, task_manager: TaskManager, on_comple
                             project_dir.name,
                             [row_id],
                             auto_shortlist=auto_shortlist,
+                            task_manager=task_manager,
                         )
                         stream_stats["shortlisted"] += added_shortlist
-                        tag = " [自动入候选]" if added_shortlist else ""
+                        tag = " [自动入候选+后台精评]" if added_shortlist else ""
                         print(f"  [LIVE] 实时入库 #{stream_stats['cleaned']}: {cleaned_one['company']} · {cleaned_one['title']}{tag}")
 
                 crawler.set_job_ready_callback(on_job_ready)
@@ -153,6 +233,7 @@ def start_crawl_task(payload: CrawlRequest, task_manager: TaskManager, on_comple
                             project_dir.name,
                             final_stats.get("upserted_ids") or [],
                             auto_shortlist=auto_shortlist,
+                            task_manager=task_manager,
                         )
                 total_cleaned = stream_stats["cleaned"] + len(remaining_cleaned)
                 total_inserted = stream_stats["inserted"] + final_stats["inserted"]
@@ -243,6 +324,7 @@ def process_partial_task(payload: ProcessPartialRequest, task_manager: TaskManag
                     _.name,
                     stats.get("upserted_ids") or [],
                     auto_shortlist=bool(config.get("auto_shortlist", True)),
+                    task_manager=task_manager,
                 )
                 save_run(
                     paths["dbPath"],

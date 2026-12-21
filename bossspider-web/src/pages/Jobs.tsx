@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownWideNarrow, ArrowUpRight, CheckCircle2, CheckSquare, Download, Funnel, ListPlus, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, Sparkles, Square, Wand2, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpRight, CheckCircle2, CheckSquare, Download, Funnel, ListPlus, Loader2, MessageSquareText, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Wand2, X } from 'lucide-react';
 import { useAppTranslation } from '../i18n';
 import { bossApi } from '../api';
+import { BatchAutoGreetingDialog, describeBusyBrowserTask, type BatchGreetingCandidate } from '../components/BatchAutoGreetingDialog';
 import { DetailItem } from '../components/DetailItem';
 import { JobDescription } from '../components/JobDescription';
-import type { Job, PipelineItem, PipelineResponse } from '../types';
+import type { BatchAutoGreetingRequest, BatchAutoGreetingResponse, Job, PipelineItem, PipelineResponse, Status } from '../types';
 
 function parseTime(value?: string) {
   if (!value) return 0;
@@ -35,6 +36,10 @@ export function Jobs({
   autoShortlist = true,
   onToggleAutoShortlist,
   accountActivityNewCount,
+  taskStatus,
+  onStartBatchAutoGreeting,
+  onStopTask,
+  onShowNotice,
 }: {
   project: string;
   jobs: Job[];
@@ -58,6 +63,10 @@ export function Jobs({
   autoShortlist?: boolean;
   onToggleAutoShortlist?: (enabled: boolean) => void;
   accountActivityNewCount?: number;
+  taskStatus?: Status;
+  onStartBatchAutoGreeting?: (body: BatchAutoGreetingRequest) => Promise<BatchAutoGreetingResponse | null>;
+  onStopTask?: () => void;
+  onShowNotice?: (message: string) => void;
 }) {
   const { t } = useAppTranslation();
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
@@ -71,9 +80,11 @@ export function Jobs({
   const [educationFilter, setEducationFilter] = useState('all');
   const [updateTimeSort, setUpdateTimeSort] = useState<'last_seen_desc' | 'last_seen_asc' | 'default'>('last_seen_desc');
   const [minAvgFilter, setMinAvgFilter] = useState('');
+  const [commFilter, setCommFilter] = useState<'all' | 'uncontacted' | 'communicated'>('all');
   const [hideInPipeline, setHideInPipeline] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [showAddDialog, setShowAddDialog] = useState(false);
+  const [batchGreetTargets, setBatchGreetTargets] = useState<Job[] | null>(null);
   const [addForm, setAddForm] = useState({ title: '', company: '', city: '', salary: '', exp: '', edu: '', desc: '', url: '' });
   const [autoFineReview, setAutoFineReview] = useState(() => (
     window.localStorage.getItem('bossflow.jobs.autoFineReview') !== 'false'
@@ -124,11 +135,50 @@ export function Jobs({
     };
   }, [pipeline, project]);
 
+  const getJobCommInfo = (job: Job, pipelineEntry?: PipelineItem) => {
+    const pipeStage = pipelineEntry?.decisionStatus;
+    const pipeComm = Boolean(
+      pipelineEntry?.communicated
+      || (pipeStage && ['greeted', 'replied', 'resume_sent', 'interviewing'].includes(pipeStage)),
+    );
+    const communicated = Boolean(job.communicated || pipeComm);
+    const stage = pipeComm && pipeStage
+      ? pipeStage
+      : (job.communicationStage || (communicated ? 'greeted' : 'uncontacted'));
+    if (!communicated) {
+      return {
+        communicated: false,
+        stage: 'uncontacted',
+        label: '未沟通',
+        badgeClass: 'border-zinc-800 bg-zinc-900/60 text-zinc-500',
+        detail: '尚未向该岗位发起沟通',
+      };
+    }
+    const stageLabelMap: Record<string, string> = {
+      greeted: '已打招呼',
+      replied: 'HR已回复',
+      resume_sent: '已发简历',
+      interviewing: '面试中',
+    };
+    const label = stageLabelMap[stage] || '已沟通';
+    const isAdvancing = stage === 'replied' || stage === 'resume_sent' || stage === 'interviewing';
+    const badgeClass = isAdvancing
+      ? 'border-emerald-800/70 bg-emerald-950/35 text-emerald-300'
+      : 'border-cyan-800/70 bg-cyan-950/35 text-cyan-300';
+    const srcText = job.communicationSource === 'boss_sync'
+      ? '来自 BOSS 求职记录同步'
+      : (pipelineEntry?.greetedAt || job.greetedAt)
+        ? `沟通时间：${pipelineEntry?.greetedAt || job.greetedAt}`
+        : '已记录沟通状态';
+    return { communicated: true, stage, label, badgeClass, detail: srcText };
+  };
+
   const hasActiveFilters = cityFilter !== 'all'
     || categoryFilter !== 'all'
     || scoreFilter !== 'all'
     || experienceFilter !== 'all'
     || educationFilter !== 'all'
+    || commFilter !== 'all'
     || updateTimeSort !== 'last_seen_desc'
     || hideInPipeline
     || Boolean(minAvgFilter);
@@ -138,6 +188,7 @@ export function Jobs({
     scoreFilter !== 'all',
     experienceFilter !== 'all',
     educationFilter !== 'all',
+    commFilter !== 'all',
     updateTimeSort !== 'last_seen_desc',
     hideInPipeline,
     Boolean(minAvgFilter),
@@ -171,7 +222,15 @@ export function Jobs({
   const filteredJobs = useMemo(() => {
     const minAvg = Number(minAvgFilter);
     return jobs.filter((job) => {
-      if (hideInPipeline && pipelineLookup.find(job)) return false;
+      const pipeEntry = pipelineLookup.find(job);
+      const isComm = Boolean(
+        job.communicated
+        || pipeEntry?.communicated
+        || (pipeEntry && ['greeted', 'replied', 'resume_sent', 'interviewing'].includes(pipeEntry.decisionStatus)),
+      );
+      if (commFilter === 'uncontacted' && isComm) return false;
+      if (commFilter === 'communicated' && !isComm) return false;
+      if (hideInPipeline && pipeEntry) return false;
       if (cityFilter !== 'all' && job.city !== cityFilter) return false;
       const categories = job.cats.length ? job.cats : [job.tier];
       if (categoryFilter !== 'all' && !categories.includes(categoryFilter)) return false;
@@ -184,7 +243,7 @@ export function Jobs({
       if (scoreFilter === 'weak' && ((job.score ?? 0) >= 3.5 || !job.score)) return false;
       return true;
     });
-  }, [categoryFilter, cityFilter, educationFilter, experienceFilter, jobs, minAvgFilter, scoreFilter]);
+  }, [categoryFilter, cityFilter, commFilter, educationFilter, experienceFilter, hideInPipeline, jobs, minAvgFilter, pipelineLookup, scoreFilter]);
 
   const displayJobs = useMemo(() => {
     if (sortByScore) return [...filteredJobs].sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
@@ -244,7 +303,7 @@ export function Jobs({
 
   useEffect(() => {
     setPage(1);
-  }, [search, sortByScore, pageSize, cityFilter, categoryFilter, scoreFilter, experienceFilter, educationFilter, updateTimeSort, minAvgFilter, hideInPipeline]);
+  }, [search, sortByScore, pageSize, cityFilter, categoryFilter, scoreFilter, experienceFilter, educationFilter, commFilter, updateTimeSort, minAvgFilter, hideInPipeline]);
 
   useEffect(() => {
     setPage((current) => Math.min(current, totalPages));
@@ -296,10 +355,42 @@ export function Jobs({
     setScoreFilter('all');
     setExperienceFilter('all');
     setEducationFilter('all');
+    setCommFilter('all');
     setUpdateTimeSort('last_seen_desc');
     setMinAvgFilter('');
     setHideInPipeline(false);
   };
+
+  const openBatchGreetingWithCheck = (targets: Job[]) => {
+    if (taskRunning) {
+      const msg = describeBusyBrowserTask(taskStatus);
+      if (onShowNotice) onShowNotice(msg);
+      else window.alert(msg);
+      return;
+    }
+    setBatchGreetTargets(targets);
+  };
+
+  const batchDialogCandidates = useMemo<BatchGreetingCandidate[]>(() => {
+    if (!batchGreetTargets) return [];
+    return batchGreetTargets.map((job) => {
+      const pipeEntry = pipelineLookup.find(job);
+      const comm = getJobCommInfo(job, pipeEntry);
+      const isClosed = observedStatusOf(job) === 'closed_observed' || pipeEntry?.liveStatus === 'closed';
+      return {
+        key: `job:${job.id}`,
+        jobId: job.id,
+        sourceKey: pipeEntry?.sourceKey,
+        title: job.title,
+        company: job.company,
+        communicated: comm.communicated,
+        isClosed,
+        hasCustomDraft: Boolean(pipeEntry?.reportPath),
+        score: pipeEntry?.llmScore ?? job.score ?? null,
+        hasValidUrl: Boolean(job.url && job.url.includes('zhipin.com/job_detail/')),
+      };
+    });
+  }, [batchGreetTargets, pipelineLookup]);
 
   const isInteractiveTarget = (target: EventTarget | null) => (
     target instanceof HTMLElement
@@ -462,6 +553,18 @@ export function Jobs({
           >
             仅看未入候选
           </button>
+          {onStartBatchAutoGreeting && (
+            <button
+              type="button"
+              onClick={() => openBatchGreetingWithCheck(selectedJobs.length > 0 ? selectedJobs : displayJobs)}
+              disabled={!selectedJobs.length && !displayJobs.length}
+              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium text-white transition-colors disabled:opacity-45 ${taskRunning ? 'bg-emerald-600/80 hover:bg-emerald-600' : 'bg-emerald-600 hover:bg-emerald-500'}`}
+              title={taskRunning ? describeBusyBrowserTask(taskStatus) : '对已勾选岗位（未勾选时按当前筛选结果）批量自动打招呼，自动跳过已沟通过的岗位'}
+            >
+              <Send size={13} />
+              <span>{selectedJobs.length > 0 ? `批量打招呼 (${selectedJobs.length})` : '海投批量打招呼'}</span>
+            </button>
+          )}
           {onToggleAutoShortlist && (
             <label
               className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-zinc-800 bg-zinc-900/40 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-700"
@@ -507,6 +610,15 @@ export function Jobs({
               {scoringSelected ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}{t('jobs.scoreSelected')}
             </button>
             <button onClick={() => onUpdateLiveStatus(selectedJobs.map((job) => job.id))} disabled={taskRunning}><ShieldCheck size={14} />{t('jobs.updateSelectedLiveStatus')}</button>
+            {onStartBatchAutoGreeting && (
+              <button
+                type="button"
+                onClick={() => openBatchGreetingWithCheck(selectedJobs)}
+                title={taskRunning ? describeBusyBrowserTask(taskStatus) : '自动跳过已沟通岗位；未精评岗位仅点击立即沟通发送 BOSS 默认招呼语'}
+              >
+                <Send size={14} />批量自动打招呼
+              </button>
+            )}
             <button onClick={() => onAddToPipeline(selectedJobs, autoFineReview)} className="jobs-selection-bar__primary"><ListPlus size={14} />{t('jobs.addSelected')}</button>
             <button onClick={() => setSelectedIds(new Set())}>{t('jobs.clear')}</button>
           </div>
@@ -565,6 +677,15 @@ export function Jobs({
             <option value="unknown">{t('jobs.eduUnknown')}</option>
           </select>
           <select
+            value={commFilter}
+            onChange={(event) => setCommFilter(event.target.value as 'all' | 'uncontacted' | 'communicated')}
+            className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-300 outline-none focus:border-indigo-600"
+          >
+            <option value="all">全部沟通状态</option>
+            <option value="uncontacted">仅看未沟通</option>
+            <option value="communicated">已沟通过（含 BOSS 同步）</option>
+          </select>
+          <select
             value={updateTimeSort}
             onChange={(event) => setUpdateTimeSort(event.target.value as 'last_seen_desc' | 'last_seen_asc' | 'default')}
             className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-300 outline-none focus:border-indigo-600"
@@ -594,12 +715,29 @@ export function Jobs({
       )}
 
       {taskRunning && (
-        <div className="mb-2.5 flex items-center justify-between rounded border border-indigo-800/60 bg-indigo-950/25 px-3 py-1.5 text-xs text-indigo-200">
+        <div className={`mb-2.5 flex items-center justify-between rounded border px-3 py-1.5 text-xs ${taskStatus === 'auto-greeting' ? 'border-emerald-800/60 bg-emerald-950/25 text-emerald-300' : 'border-indigo-800/60 bg-indigo-950/25 text-indigo-200'}`}>
           <div className="flex items-center gap-2">
-            <Loader2 size={13} className="animate-spin text-indigo-400" />
-            <span>采集中 · 新抓取岗位正在实时流式入库并自动完成本地粗筛{autoShortlist ? '（高匹配岗位自动入候选池）' : ''}</span>
+            <Loader2 size={13} className={`animate-spin ${taskStatus === 'auto-greeting' ? 'text-emerald-400' : 'text-indigo-400'}`} />
+            <span>
+              {taskStatus === 'auto-greeting'
+                ? '批量自动打招呼运行中 · 正在浏览器中逐个沟通并每 6 秒实时同步沟通标记（已聊过自动跳过）'
+                : `采集中 · 新抓取岗位正在实时流式入库并自动完成本地粗筛${autoShortlist ? '（高匹配岗位自动入候选并后台自动精评）' : ''}`}
+            </span>
           </div>
-          <span className="text-[11px] text-zinc-400">当前库内 {jobs.length} 条</span>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-zinc-400">
+              已沟通 {jobs.filter((j) => getJobCommInfo(j, pipelineLookup.find(j)).communicated).length} / 库内 {jobs.length} 条
+            </span>
+            {taskStatus === 'auto-greeting' && onStopTask && (
+              <button
+                type="button"
+                onClick={onStopTask}
+                className="rounded border border-amber-800/70 bg-amber-950/40 px-2 py-0.5 text-[11px] font-medium text-amber-300 hover:bg-amber-950/60"
+              >
+                停止打招呼
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -666,13 +804,14 @@ export function Jobs({
                 <th className="px-3.5 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.salary')}</th>
                 <th className="px-3.5 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.score')}</th>
                 <th className="px-3 py-2.5 font-medium text-zinc-400">{t('jobs.tableHeaders.liveStatus')}</th>
-                <th className="px-3.5 py-2.5 font-medium text-zinc-400 text-right">候选跟进</th>
+                <th className="px-3.5 py-2.5 font-medium text-zinc-400 text-right">沟通 / 候选跟进</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/50">
               {pageJobs.map((job, index) => {
                 const isScoring = scoringSet.has(job.id);
                 const pipelineEntry = pipelineLookup.find(job);
+                const commInfo = getJobCommInfo(job, pipelineEntry);
                 const meaningfulCat = (job.cats || []).find((c) => c && c !== '通用') || '';
                 const subMeta = [job.city, job.exp, job.edu].filter(Boolean).join(' · ');
                 const reasonsText = (job.reasons || []).slice(0, 2).join(' · ');
@@ -752,28 +891,39 @@ export function Jobs({
                     </span>
                   </td>
                   <td className="px-3.5 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                    {pipelineEntry ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenPipelineItem?.(pipelineEntry.sourceKey)}
-                        className="inline-flex items-center gap-1 rounded border border-emerald-800/60 bg-emerald-950/25 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-950/45 transition-colors"
-                        title="已在候选岗位池，点击直接跳转查看详情与精评"
-                      >
-                        <CheckCircle2 size={11} />
-                        <span>已在候选{pipelineEntry.llmScore ? ` ${pipelineEntry.llmScore.toFixed(1)}` : ''}</span>
-                        <ArrowUpRight size={11} />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => (onQuickAddToPipeline ? onQuickAddToPipeline(job, autoFineReview) : onAddToPipeline([job], autoFineReview))}
-                        className="inline-flex items-center gap-1 rounded border border-indigo-700/70 bg-indigo-950/30 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-950/55 hover:border-indigo-500 transition-colors"
-                        title={autoFineReview ? '一键加入候选岗位并在后台自动启动精评' : '一键加入候选岗位池'}
-                      >
-                        <ListPlus size={12} />
-                        <span>{autoFineReview ? '加入并精评' : '加入候选'}</span>
-                      </button>
-                    )}
+                    <div className="inline-flex flex-col items-end gap-1">
+                      {commInfo.communicated && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${commInfo.badgeClass}`}
+                          title={commInfo.detail}
+                        >
+                          <MessageSquareText size={10} />
+                          <span>{commInfo.label}</span>
+                        </span>
+                      )}
+                      {pipelineEntry ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPipelineItem?.(pipelineEntry.sourceKey)}
+                          className="inline-flex items-center gap-1 rounded border border-emerald-800/60 bg-emerald-950/25 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-950/45 transition-colors"
+                          title="已在候选岗位池，点击直接跳转查看详情与精评"
+                        >
+                          <CheckCircle2 size={11} />
+                          <span>已在候选{pipelineEntry.llmScore ? ` ${pipelineEntry.llmScore.toFixed(1)}` : ''}</span>
+                          <ArrowUpRight size={11} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => (onQuickAddToPipeline ? onQuickAddToPipeline(job, autoFineReview) : onAddToPipeline([job], autoFineReview))}
+                          className="inline-flex items-center gap-1 rounded border border-indigo-700/70 bg-indigo-950/30 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-950/55 hover:border-indigo-500 transition-colors"
+                          title={autoFineReview ? '一键加入候选岗位并在后台自动启动精评' : '一键加入候选岗位池'}
+                        >
+                          <ListPlus size={12} />
+                          <span>{autoFineReview ? '加入并精评' : '加入候选'}</span>
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
                 );
@@ -791,13 +941,41 @@ export function Jobs({
               </button>
             </div>
             <div className="p-4 flex-1 overflow-y-auto space-y-5">
-              <button
-                onClick={() => onAddToPipeline([selectedJob], autoFineReview)}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded transition-colors"
-              >
-                <ListPlus size={15} />
-                {t('jobs.addToPipeline')}
-              </button>
+              {(() => {
+                const detailComm = getJobCommInfo(selectedJob, pipelineLookup.find(selectedJob));
+                return (
+                  <div className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-900/50 px-3 py-2.5 text-xs">
+                    <div>
+                      <div className="text-zinc-500">沟通进度</div>
+                      <div className="mt-0.5 text-[11px] text-zinc-400">{detailComm.detail}</div>
+                    </div>
+                    <span className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${detailComm.badgeClass}`}>
+                      <MessageSquareText size={12} />
+                      <span>{detailComm.label}</span>
+                    </span>
+                  </div>
+                );
+              })()}
+              <div className="flex gap-2">
+                <button
+                  onClick={() => onAddToPipeline([selectedJob], autoFineReview)}
+                  className="flex-1 flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded transition-colors"
+                >
+                  <ListPlus size={15} />
+                  {t('jobs.addToPipeline')}
+                </button>
+                {onStartBatchAutoGreeting && !getJobCommInfo(selectedJob, pipelineLookup.find(selectedJob)).communicated && observedStatusOf(selectedJob) !== 'closed_observed' && (
+                  <button
+                    type="button"
+                    onClick={() => openBatchGreetingWithCheck([selectedJob])}
+                    className={`flex items-center justify-center gap-1.5 rounded px-3 py-2 text-sm font-medium text-white transition-colors ${taskRunning ? 'bg-emerald-600/80 hover:bg-emerald-600' : 'bg-emerald-600 hover:bg-emerald-500'}`}
+                    title={taskRunning ? describeBusyBrowserTask(taskStatus) : '对该岗位自动发起打招呼（未精评时触发 BOSS 默认招呼语）'}
+                  >
+                    <Send size={14} />
+                    <span>自动打招呼</span>
+                  </button>
+                )}
+              </div>
               <label className="flex cursor-pointer items-start gap-2 rounded border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs text-zinc-400">
                 <input
                   type="checkbox"
@@ -949,6 +1127,14 @@ export function Jobs({
             </div>
           </div>
         </div>
+      )}
+      {batchGreetTargets && onStartBatchAutoGreeting && (
+        <BatchAutoGreetingDialog
+          project={project}
+          candidates={batchDialogCandidates}
+          onClose={() => setBatchGreetTargets(null)}
+          onStart={onStartBatchAutoGreeting}
+        />
       )}
     </div>
   );

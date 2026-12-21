@@ -54,6 +54,8 @@ export function useBossSpider() {
     prepareGreeting,
     updatePipelineStatus,
     deletePipelineItem: deletePipelineItemBase,
+    batchDeletePipelineItems: batchDeletePipelineItemsBase,
+    pinPipelineItems,
   } = usePipeline({ showNotice, t, getProject: getActiveProject });
 
   const {
@@ -151,12 +153,16 @@ export function useBossSpider() {
     startLogin,
     processPartial,
     startLiveStatusUpdate,
+    startAutoGreeting,
+    startBatchAutoGreeting,
     stopTask,
   } = useTasks({
     configReady: Boolean(config),
     refreshJobs: refreshJobsLive,
     refreshDashboardJobs,
     refreshPipeline: () => refreshPipeline(config?.project),
+    refreshEvidenceOverview: () => evidence.refreshEvidenceOverview(config?.project),
+    hasBackgroundAutoEval: Boolean(pipeline?.pending?.some((it) => it.autoEvaluating)),
     requestBody,
     showNotice,
     t,
@@ -245,9 +251,15 @@ export function useBossSpider() {
 
   const deletePipelineItem = useCallback(async (sourceKey: string) => {
     const ok = await deletePipelineItemBase(sourceKey);
-    if (ok) await invalidate(['resume', 'interview']);
+    if (ok) await invalidate(['resume', 'interview', 'evidence']);
     return ok;
   }, [deletePipelineItemBase, invalidate]);
+
+  const batchDeletePipelineItems = useCallback(async (sourceKeys: string[]) => {
+    const ok = await batchDeletePipelineItemsBase(sourceKeys);
+    if (ok) await invalidate(['resume', 'interview', 'evidence']);
+    return ok;
+  }, [batchDeletePipelineItemsBase, invalidate]);
 
   return {
     status,
@@ -268,6 +280,7 @@ export function useBossSpider() {
     parsedLogs,
     recentLogs,
     notice,
+    showNotice,
     loading,
     isConfigDirty,
     jobScoringIds,
@@ -293,6 +306,8 @@ export function useBossSpider() {
     startCrawl,
     startLogin,
     processPartial,
+    startAutoGreeting,
+    startBatchAutoGreeting,
     stopTask,
     exportJobs,
     addJobsToPipeline,
@@ -301,6 +316,7 @@ export function useBossSpider() {
     evaluatePipelineItem,
     scoreAllPipeline,
     llmEvaluatePipelineItem,
+    queueLlmEvaluatePipelineItems,
     loadJobDetail,
     loadPipelineReport,
     loadGreetingDraft,
@@ -321,6 +337,8 @@ export function useBossSpider() {
     loadInterviewPrep,
     updatePipelineStatus,
     deletePipelineItem,
+    batchDeletePipelineItems,
+    pinPipelineItems,
     ...evidence,
   };
 }

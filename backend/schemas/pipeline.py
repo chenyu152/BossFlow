@@ -31,3 +31,12 @@ class PipelineStatusRequest(BaseModel):
 
 class PipelineDeleteRequest(BaseModel):
     sourceKey: str
+
+
+class PipelineBatchDeleteRequest(BaseModel):
+    sourceKeys: list[str] = Field(default_factory=list, min_length=1)
+
+
+class PipelinePinRequest(BaseModel):
+    sourceKeys: list[str] = Field(default_factory=list, min_length=1)
+    pinned: bool = True

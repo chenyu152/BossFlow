@@ -28,7 +28,13 @@ from backend.schemas.evidence import (
     EvidenceTaskUpdateRequest,
     RequirementsUpsertRequest,
 )
-from backend.schemas.greeting import GreetingDraftSaveRequest, GreetingPreflightRequest, GreetingPrepareRequest
+from backend.schemas.greeting import (
+    BatchAutoGreetingRequest,
+    GreetingAutoSendRequest,
+    GreetingDraftSaveRequest,
+    GreetingPreflightRequest,
+    GreetingPrepareRequest,
+)
 from backend.schemas.interview import (
     InterviewPrepRequest,
     MemoryNoteCreateRequest,
@@ -46,7 +52,17 @@ from backend.schemas.mock_interview import (
     MockInterviewStoryDraftRequest,
 )
 from backend.schemas.jobs import JobCreateRequest, JobLiveStatusUpdateRequest
-from backend.schemas.pipeline import AddJobsToPipelineRequest, EvaluatePipelineItemRequest, LlmEvaluatePipelineItemRequest, PipelineDeleteRequest, PipelineStatusRequest, ScoreJobsRequest, ScorePipelineRequest
+from backend.schemas.pipeline import (
+    AddJobsToPipelineRequest,
+    EvaluatePipelineItemRequest,
+    LlmEvaluatePipelineItemRequest,
+    PipelineBatchDeleteRequest,
+    PipelineDeleteRequest,
+    PipelinePinRequest,
+    PipelineStatusRequest,
+    ScoreJobsRequest,
+    ScorePipelineRequest,
+)
 from backend.schemas.project import ProjectCreateRequest
 from backend.schemas.resume import ResumeDraftRequest, ResumeDraftSaveRequest, ResumeSuggestionRequest
 from backend.schemas.system_settings import LlmProfileCreate, LlmRoleAssignmentUpdate, LlmSettingsUpdate
@@ -73,8 +89,12 @@ from backend.services.evidence_service import (
     upsert_requirements,
 )
 from backend.services.evaluation_service import evaluate_pipeline_item, score_jobs, score_pipeline_items
-from backend.services.greeting_prepare_service import start_greeting_prepare_task
-from backend.services.greeting_service import preflight_greeting, read_greeting_draft, save_greeting_draft
+from backend.services.greeting_prepare_service import (
+    start_auto_greeting_task,
+    start_batch_auto_greeting_task,
+    start_greeting_prepare_task,
+)
+from backend.services.greeting_service import list_greeting_events, preflight_greeting, read_greeting_draft, save_greeting_draft
 from backend.services.interview_service import (
     generate_interview_prep,
     list_interview_items,
@@ -107,7 +127,15 @@ from backend.services.job_service import create_job, export_jobs_response, get_j
 from backend.services.live_status_service import start_live_status_update_task
 from backend.services.login_state_service import login_state
 from backend.services.llm_evaluation_service import llm_evaluate_pipeline_item
-from backend.services.pipeline_service import add_jobs_to_pipeline, delete_pipeline_item, read_pipeline, read_pipeline_report, update_pipeline_item_status
+from backend.services.pipeline_service import (
+    add_jobs_to_pipeline,
+    batch_delete_pipeline_items,
+    delete_pipeline_item,
+    read_pipeline,
+    read_pipeline_report,
+    set_pipeline_items_pinned,
+    update_pipeline_item_status,
+)
 from backend.services.project_service import (
     config_payload,
     create_project,
@@ -483,6 +511,22 @@ def prepare_greeting(payload: GreetingPrepareRequest):
     return start_greeting_prepare_task(payload, task_manager)
 
 
+@app.post("/api/greetings/auto-send")
+def auto_send_greeting(payload: GreetingAutoSendRequest):
+    return start_auto_greeting_task(payload, task_manager)
+
+
+@app.post("/api/greetings/batch-auto")
+def batch_auto_greeting(payload: BatchAutoGreetingRequest):
+    return start_batch_auto_greeting_task(payload, task_manager)
+
+
+@app.get("/api/greetings/events")
+def get_greeting_events(project: Optional[str] = None, sourceKey: str = "", limit: int = Query(default=40, ge=1, le=200)):
+    with project_workspace(_workspace_project(project, sourceKey)):
+        return {"ok": True, "events": list_greeting_events(sourceKey, limit)}
+
+
 @app.post("/api/pipeline/jobs")
 def add_pipeline_jobs(payload: AddJobsToPipelineRequest):
     with project_workspace(_workspace_project(payload.project)):
@@ -531,6 +575,20 @@ def update_pipeline_status(payload: PipelineStatusRequest):
 def delete_pipeline(payload: PipelineDeleteRequest):
     with project_workspace(_workspace_project(source_key=payload.sourceKey)):
         return delete_pipeline_item(payload.sourceKey)
+
+
+@app.post("/api/pipeline/batch-delete")
+def batch_delete_pipeline(payload: PipelineBatchDeleteRequest):
+    first_key = payload.sourceKeys[0] if payload.sourceKeys else ""
+    with project_workspace(_workspace_project(source_key=first_key)):
+        return batch_delete_pipeline_items(payload.sourceKeys)
+
+
+@app.post("/api/pipeline/pin")
+def pin_pipeline_items(payload: PipelinePinRequest):
+    first_key = payload.sourceKeys[0] if payload.sourceKeys else ""
+    with project_workspace(_workspace_project(source_key=first_key)):
+        return set_pipeline_items_pinned(payload.sourceKeys, payload.pinned)
 
 
 @app.post("/api/pipeline/evaluate")

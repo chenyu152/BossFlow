@@ -17,6 +17,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useAppTranslation } from '../i18n';
 import { bossApi } from '../api';
+import { describeBusyBrowserTask } from './BatchAutoGreetingDialog';
 import { DetailItem } from './DetailItem';
 import { EvidenceDetailDrawer } from './EvidenceDetailDrawer';
 import { EvidenceDecisionDialog, type EvidenceDecisionInput } from './EvidenceDecisionDialog';
@@ -32,11 +33,13 @@ import type {
   EvidenceRequirement,
   ProficiencyLevel,
   GreetingDraft,
+  GreetingEvent,
   GreetingPreflightResponse,
   GreetingPrepareResponse,
   GreetingDraftStatus,
   Job,
   PipelineItem,
+  Status,
 } from '../types';
 import { buildRequirementUnits } from '../utils/requirementLogic';
 
@@ -110,6 +113,10 @@ type JobWorkspaceProps = {
   onSaveGreetingDraft: (editedText: string, status: GreetingDraftStatus) => Promise<unknown>;
   onPreflightGreeting: (message: string) => Promise<GreetingPreflightResponse | null>;
   onPrepareGreeting: (message: string) => Promise<GreetingPrepareResponse | null>;
+  onAutoSendGreeting?: (message: string) => Promise<unknown>;
+  taskRunning?: boolean;
+  taskStatus?: Status;
+  onShowNotice?: (message: string) => void;
   onGenerateResumeSuggestions: () => void;
   onViewResumeSuggestion: () => void;
   isResumeSuggesting: boolean;
@@ -139,6 +146,14 @@ const STATUS_CLASSES: Record<DecisionStatus, { active: string; idle: string }> =
   greeted: {
     active: 'workspace-status-control workspace-status-control--info is-active',
     idle: 'workspace-status-control workspace-status-control--info',
+  },
+  replied: {
+    active: 'workspace-status-control workspace-status-control--success is-active',
+    idle: 'workspace-status-control workspace-status-control--success',
+  },
+  resume_sent: {
+    active: 'workspace-status-control workspace-status-control--success is-active',
+    idle: 'workspace-status-control workspace-status-control--success',
   },
   interviewing: {
     active: 'workspace-status-control workspace-status-control--info is-active',
@@ -271,6 +286,10 @@ export function JobWorkspace({
   onSaveGreetingDraft,
   onPreflightGreeting,
   onPrepareGreeting,
+  onAutoSendGreeting,
+  taskRunning = false,
+  taskStatus,
+  onShowNotice,
   onGenerateResumeSuggestions,
   onViewResumeSuggestion,
   isResumeSuggesting,
@@ -289,7 +308,9 @@ export function JobWorkspace({
   const [greetingText, setGreetingText] = useState('');
   const [greetingPreflight, setGreetingPreflight] = useState<GreetingPreflightResponse | null>(null);
   const [greetingChecking, setGreetingChecking] = useState(false);
+  const [greetingAutoSending, setGreetingAutoSending] = useState(false);
   const [greetingActionError, setGreetingActionError] = useState('');
+  const [greetingEvents, setGreetingEvents] = useState<GreetingEvent[]>([]);
   const [decisionTarget, setDecisionTarget] = useState<EvidenceDecisionTarget | null>(null);
   const [decisionSaving, setDecisionSaving] = useState(false);
   const [decisionError, setDecisionError] = useState('');
@@ -443,6 +464,24 @@ export function JobWorkspace({
   }, [item.sourceKey]);
 
   useEffect(() => {
+    let cancelled = false;
+    if (!item.project || !item.sourceKey) {
+      setGreetingEvents([]);
+      return undefined;
+    }
+    void bossApi.getGreetingEvents(item.project, item.sourceKey, 5)
+      .then((res) => {
+        if (!cancelled) setGreetingEvents(res.events || []);
+      })
+      .catch(() => {
+        if (!cancelled) setGreetingEvents([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [item.project, item.sourceKey, item.decisionStatus, greetingDraft?.status, greetingDraft?.updatedAt, taskStatus]);
+
+  useEffect(() => {
     if (!targetRequirementId) return;
     const targetRequirement = evidenceOverview?.requirements.find(
       (requirement) => requirement.requirementId === targetRequirementId,
@@ -515,6 +554,12 @@ export function JobWorkspace({
   };
 
   const checkGreeting = async () => {
+    if (taskRunning) {
+      const msg = describeBusyBrowserTask(taskStatus);
+      setGreetingActionError(msg);
+      onShowNotice?.(msg);
+      return;
+    }
     setGreetingChecking(true);
     setGreetingActionError('');
     try {
@@ -538,6 +583,34 @@ export function JobWorkspace({
   const markGreetingSent = async () => {
     if (!window.confirm(t('jobWorkspace.greetingMarkSentConfirm'))) return;
     await onSaveGreetingDraft(greetingText, 'manually_marked_sent');
+  };
+
+  const triggerAutoGreeting = async () => {
+    if (!onAutoSendGreeting) return;
+    if (taskRunning) {
+      const msg = describeBusyBrowserTask(taskStatus);
+      setGreetingActionError(msg);
+      onShowNotice?.(msg);
+      return;
+    }
+    setGreetingAutoSending(true);
+    setGreetingActionError('');
+    try {
+      await onAutoSendGreeting(greetingText.trim());
+    } catch (err) {
+      setGreetingActionError((err as Error).message || '自动打招呼启动失败');
+    } finally {
+      setGreetingAutoSending(false);
+    }
+  };
+
+  const greetingMethodLabel = (method?: string) => {
+    if (method === 'custom_auto') return '自动发送定制对位话术';
+    if (method === 'platform_default') return '触发 BOSS 默认打招呼语';
+    if (method === 'platform_existing') return 'BOSS 平台已有历史会话';
+    if (method === 'prefilled_only') return '预填待手动确认';
+    if (method === 'manual') return '手动确认已发送';
+    return '';
   };
 
   const greetingStatusLabel = greetingDraft
@@ -751,6 +824,11 @@ export function JobWorkspace({
               <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-300">
                 {statusOptions.find((option) => option.value === item.decisionStatus)?.label || item.decisionStatus}
               </span>
+              {(item.liveStatus === 'closed' || job?.liveStatus === 'closed') && (
+                <span className="rounded border border-red-800/70 bg-red-950/35 px-1.5 py-0.5 text-[10px] font-medium text-red-300">
+                  已关闭
+                </span>
+              )}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -947,6 +1025,7 @@ export function JobWorkspace({
             <Section title={t('jobWorkspace.timeline')}>
               <div className="space-y-2 text-xs text-zinc-400">
                 <div className="flex justify-between gap-3"><span>{t('pipeline.added')}</span><span className="text-right text-zinc-300">{item.addedAt || '-'}</span></div>
+                <div className="flex justify-between gap-3"><span>沟通时间</span><span className="text-right text-emerald-300">{item.greetedAt || greetingDraft?.usedAt || '-'}</span></div>
                 <div className="flex justify-between gap-3"><span>{t('pipeline.material.llm')}</span><span className="text-right text-zinc-300">{item.evaluatedAt || '-'}</span></div>
                 <div className="flex justify-between gap-3"><span>{t('pipeline.material.resumeSuggestion')}</span><span className="text-right text-zinc-300">{item.resumeSuggestedAt || '-'}</span></div>
                 <div className="flex justify-between gap-3"><span>{t('pipeline.material.resumeDraft')}</span><span className="text-right text-zinc-300">{item.resumeDraftedAt || '-'}</span></div>
@@ -1404,14 +1483,38 @@ export function JobWorkspace({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs text-zinc-500">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-900/50 px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
                       <MessageSquareText size={14} className="text-emerald-400" />
                       <span>{t('jobWorkspace.greetingStatus', { status: greetingStatusLabel })}</span>
+                      {(greetingDraft?.greetingMethod || item.greetingMethod) && (
+                        <span className="rounded border border-emerald-800/60 bg-emerald-950/30 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                          {greetingMethodLabel(greetingDraft?.greetingMethod || item.greetingMethod)}
+                        </span>
+                      )}
+                      {(item.greetedAt || greetingDraft?.usedAt) && (
+                        <span className="text-[11px] text-zinc-500">
+                          沟通于 {item.greetedAt || greetingDraft?.usedAt}
+                        </span>
+                      )}
                     </div>
-                    {greetingDraft?.updatedAt && (
-                      <span className="text-[10px] text-zinc-600">{t('story.updatedAt')}: {greetingDraft.updatedAt}</span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(['greeted', 'replied', 'resume_sent', 'interviewing'] as DecisionStatus[]).map((stage) => {
+                        const active = item.decisionStatus === stage;
+                        const label = statusOptions.find((o) => o.value === stage)?.label || stage;
+                        return (
+                          <button
+                            key={stage}
+                            type="button"
+                            onClick={() => onStatusChange(stage)}
+                            className={`rounded border px-2 py-0.5 text-[10px] font-medium transition-colors ${active ? 'border-emerald-600 bg-emerald-950/40 text-emerald-300' : 'border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'}`}
+                            title="一键标记/更新该岗位的沟通跟进进度"
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   {greetingOptions.length > 0 && (
                     <div className="grid gap-2 lg:grid-cols-2">
@@ -1461,25 +1564,58 @@ export function JobWorkspace({
                     </div>
                   )}
                   {greetingDraft?.status === 'prepared' && (
-                    <div className="flex items-start gap-2 rounded border border-emerald-800/50 bg-emerald-950/30 p-3 text-xs leading-relaxed text-emerald-200">
+                    <div className="flex items-start gap-2 rounded border border-emerald-800/50 bg-emerald-950/30 p-3 text-xs leading-relaxed text-emerald-300">
                       <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
                       <span>{t('jobWorkspace.greetingPreparedHint')}</span>
                     </div>
                   )}
-                  {greetingDraft?.status === 'prepare_failed' && (
-                    <div className="flex items-start gap-2 rounded border border-red-800/50 bg-red-950/30 p-3 text-xs leading-relaxed text-red-200">
+                  {(greetingDraft?.status === 'auto_sent' || greetingDraft?.status === 'platform_greeted' || greetingDraft?.status === 'already_communicated') && (
+                    <div className="flex items-start gap-2 rounded border border-emerald-800/60 bg-emerald-950/30 p-3 text-xs leading-relaxed text-emerald-300">
+                      <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+                      <span>
+                        {greetingDraft.status === 'auto_sent'
+                          ? '已通过浏览器自动发送上方定制对位话术，岗位已同步为「已打招呼(待回复)」。'
+                          : greetingDraft.status === 'platform_greeted'
+                            ? '已自动触发该岗位的“立即沟通”，由 BOSS 直聘发出平台默认打招呼语，状态已同步为「已打招呼(待回复)」。'
+                            : '检测到 BOSS 直聘页面显示“继续沟通”（此前已有沟通会话），已自动跳过重复发送并同步为已沟通状态。'}
+                      </span>
+                    </div>
+                  )}
+                  {(greetingDraft?.status === 'prepare_failed' || greetingDraft?.status === 'job_closed' || item.liveStatus === 'closed') && (
+                    <div className="flex items-start gap-2 rounded border border-red-800/50 bg-red-950/30 p-3 text-xs leading-relaxed text-red-300">
                       <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-                      <span>{greetingDraft.lastError || t('jobWorkspace.greetingPrepareUnknownError')}</span>
+                      <span>
+                        {(greetingDraft?.status === 'job_closed' || item.liveStatus === 'closed')
+                          ? '检测到该岗位在 BOSS 直聘已关闭或停止招聘，已自动同步标记为「已关闭」。'
+                          : (greetingDraft?.lastError || t('jobWorkspace.greetingPrepareUnknownError'))}
+                      </span>
                     </div>
                   )}
                   {greetingActionError && (
                     <div className="rounded border border-red-800/50 bg-red-950/30 px-3 py-2 text-xs text-red-200">{greetingActionError}</div>
                   )}
                   <div className="flex flex-wrap gap-2">
+                    {onAutoSendGreeting && (
+                      <ActionButton
+                        onClick={() => { void triggerAutoGreeting(); }}
+                        disabled={greetingSaving || greetingPreparing || greetingAutoSending || item.liveStatus === 'closed'}
+                        tone="emerald"
+                      >
+                        {(greetingAutoSending || taskStatus === 'auto-greeting') ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                        {greetingText.trim() ? '一键自动打招呼（自动发送）' : '一键默认打招呼（BOSS默认词）'}
+                      </ActionButton>
+                    )}
+                    <ActionButton
+                      onClick={() => { void checkGreeting(); }}
+                      disabled={greetingSaving || greetingPreparing || greetingChecking || !greetingDraft || !greetingText.trim() || item.liveStatus === 'closed'}
+                      tone="cyan"
+                    >
+                      {greetingChecking || greetingPreparing ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                      预填不发送
+                    </ActionButton>
                     <ActionButton
                       onClick={() => saveGreeting('edited')}
                       disabled={greetingSaving || greetingPreparing || !greetingDraft}
-                      tone="emerald"
                     >
                       {greetingSaving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
                       {t('jobWorkspace.saveGreeting')}
@@ -1490,14 +1626,6 @@ export function JobWorkspace({
                     >
                       <Clipboard size={13} />
                       {t('jobWorkspace.copyGreeting')}
-                    </ActionButton>
-                    <ActionButton
-                      onClick={() => { void checkGreeting(); }}
-                      disabled={greetingSaving || greetingPreparing || greetingChecking || !greetingDraft || !greetingText.trim()}
-                      tone="cyan"
-                    >
-                      {greetingChecking || greetingPreparing ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
-                      {t('jobWorkspace.openGreeting')}
                     </ActionButton>
                     {greetingDraft?.status === 'prepared' && (
                       <ActionButton
@@ -1510,6 +1638,21 @@ export function JobWorkspace({
                       </ActionButton>
                     )}
                   </div>
+                  {greetingEvents.length > 0 && (
+                    <div className="mt-2 space-y-1.5 rounded border border-zinc-800/80 bg-zinc-900/35 p-2.5 text-[11px] text-zinc-400">
+                      <div className="font-medium text-zinc-300">最近打招呼执行记录</div>
+                      {greetingEvents.map((ev, idx) => (
+                        <div key={`${ev.at}:${idx}`} className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-1.5">
+                          <span className="min-w-0 truncate">
+                            <span className="font-medium text-emerald-300">{greetingMethodLabel(ev.method) || ev.status}</span>
+                            {ev.messagePreview ? <span className="ml-1.5 text-zinc-500">“{ev.messagePreview}”</span> : null}
+                            {ev.error ? <span className="ml-1.5 text-red-300">{ev.error}</span> : null}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-zinc-500">{ev.at}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </Section>

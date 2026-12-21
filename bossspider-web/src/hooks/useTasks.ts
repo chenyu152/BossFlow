@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { bossApi } from '../api';
-import type { JobLiveStatusUpdateRequest, Status } from '../types';
+import type { BatchAutoGreetingRequest, GreetingAutoSendRequest, JobLiveStatusUpdateRequest, Status } from '../types';
 import { parseLog } from '../utils';
 
 type TaskRequestBody = Record<string, unknown>;
@@ -10,6 +10,8 @@ export function useTasks({
   refreshJobs,
   refreshDashboardJobs,
   refreshPipeline,
+  refreshEvidenceOverview,
+  hasBackgroundAutoEval = false,
   requestBody,
   showNotice,
   t,
@@ -18,6 +20,8 @@ export function useTasks({
   refreshJobs: (silent?: boolean) => Promise<void>;
   refreshDashboardJobs: () => Promise<unknown>;
   refreshPipeline?: () => Promise<unknown>;
+  refreshEvidenceOverview?: () => Promise<unknown>;
+  hasBackgroundAutoEval?: boolean;
   requestBody: () => TaskRequestBody;
   showNotice: (message: string) => void;
   t: (key: string, options?: Record<string, unknown>) => string;
@@ -40,13 +44,15 @@ export function useTasks({
         setStatus(data.status || (data.running ? 'crawling' : 'ready'));
         setCrawlAuthenticated(Boolean(data.crawlAuthenticated));
         setLogs(data.logs || []);
-        if (data.running && (data.status === 'crawling' || data.status === 'processing-partial')) {
+        const liveTask = data.running && (data.status === 'crawling' || data.status === 'processing-partial' || data.status === 'auto-greeting');
+        if (liveTask || hasBackgroundAutoEval) {
           liveTickRef.current += 1;
           if (liveTickRef.current % 4 === 0) {
             await Promise.allSettled([
               refreshJobs(true),
               refreshDashboardJobs(),
               ...(refreshPipeline ? [refreshPipeline()] : []),
+              ...(refreshEvidenceOverview ? [refreshEvidenceOverview()] : []),
             ]);
           }
         } else {
@@ -57,6 +63,7 @@ export function useTasks({
             refreshJobs(true),
             refreshDashboardJobs(),
             ...(refreshPipeline ? [refreshPipeline()] : []),
+            ...(refreshEvidenceOverview ? [refreshEvidenceOverview()] : []),
           ]);
         }
         wasRunningRef.current = data.running;
@@ -67,7 +74,7 @@ export function useTasks({
     }, 1500);
 
     return () => window.clearInterval(timer);
-  }, [refreshDashboardJobs, refreshJobs, refreshPipeline]);
+  }, [hasBackgroundAutoEval, refreshDashboardJobs, refreshEvidenceOverview, refreshJobs, refreshPipeline]);
 
   const startCrawl = useCallback(async () => {
     if (!configReady) return false;
@@ -119,6 +126,37 @@ export function useTasks({
     }
   }, [showNotice, t]);
 
+  const startAutoGreeting = useCallback(async (body: GreetingAutoSendRequest) => {
+    try {
+      const res = await bossApi.autoSendGreeting(body);
+      wasRunningRef.current = true;
+      setStatus('auto-greeting');
+      showNotice(
+        res.mode === 'custom'
+          ? '已启动自动打招呼：正在浏览器中发送定制对位话术…'
+          : '已启动自动打招呼：正在触发“立即沟通”发送 BOSS 默认招呼语…',
+      );
+      return res;
+    } catch (error) {
+      showNotice(`自动打招呼启动失败：${(error as Error).message}`);
+      return null;
+    }
+  }, [showNotice]);
+
+  const startBatchAutoGreeting = useCallback(async (body: BatchAutoGreetingRequest) => {
+    try {
+      const res = await bossApi.startBatchAutoGreeting(body);
+      wasRunningRef.current = true;
+      setStatus('auto-greeting');
+      const skipInfo = res.skippedCommunicated ? `（自动跳过已沟通过 ${res.skippedCommunicated} 个）` : '';
+      showNotice(`批量自动打招呼已启动：共 ${res.queued} 个岗位进入队列${skipInfo}`);
+      return res;
+    } catch (error) {
+      showNotice(`批量自动打招呼启动失败：${(error as Error).message}`);
+      return null;
+    }
+  }, [showNotice]);
+
   const stopTask = useCallback(async () => {
     try {
       await bossApi.stopTask();
@@ -141,6 +179,8 @@ export function useTasks({
     startLogin,
     processPartial,
     startLiveStatusUpdate,
+    startAutoGreeting,
+    startBatchAutoGreeting,
     stopTask,
   };
 }

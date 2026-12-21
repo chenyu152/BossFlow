@@ -234,6 +234,32 @@ export function usePipeline({
     }
   }, [showNotice, t]);
 
+  const batchDeletePipelineItems = useCallback(async (sourceKeys: string[]) => {
+    if (!sourceKeys.length) return false;
+    try {
+      const data = await bossApi.batchDeletePipelineItems(sourceKeys);
+      setPipeline(data);
+      showNotice(`已批量删除 ${data.deletedCount} 个候选岗位及相关生成材料`);
+      return true;
+    } catch (error) {
+      showNotice(t('notices.deleteFailed', { error: (error as Error).message }));
+      return false;
+    }
+  }, [showNotice, t]);
+
+  const pinPipelineItems = useCallback(async (sourceKeys: string[], pinned: boolean) => {
+    if (!sourceKeys.length) return false;
+    try {
+      const data = await bossApi.pinPipelineItems(sourceKeys, pinned);
+      setPipeline(data);
+      showNotice(pinned ? `已置顶 ${data.updatedCount} 个候选岗位` : `已取消置顶 ${data.updatedCount} 个候选岗位`);
+      return true;
+    } catch (error) {
+      showNotice(`置顶状态更新失败：${(error as Error).message}`);
+      return false;
+    }
+  }, [showNotice]);
+
   return {
     pipeline,
     sortPipelineByLlmScore,
@@ -253,5 +279,7 @@ export function usePipeline({
     prepareGreeting,
     updatePipelineStatus,
     deletePipelineItem,
+    batchDeletePipelineItems,
+    pinPipelineItems,
   };
 }

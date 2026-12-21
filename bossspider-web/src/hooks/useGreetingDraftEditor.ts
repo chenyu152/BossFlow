@@ -118,6 +118,17 @@ export function useGreetingDraftEditor({
     }
   }, [isCurrentRequest, onPrepareGreeting, selectedItem]);
 
+  const reloadGreetingDraft = useCallback(async () => {
+    if (!selectedItem?.sourceKey) return null;
+    const sourceKey = selectedItem.sourceKey;
+    const epoch = resetEpochRef.current;
+    const data = await onLoadGreetingDraft(sourceKey);
+    if (data && isCurrentRequest(sourceKey, epoch)) {
+      setGreetingDraft(data.draft);
+    }
+    return data;
+  }, [isCurrentRequest, onLoadGreetingDraft, selectedItem?.sourceKey]);
+
   return {
     greetingDraft,
     greetingLoading,
@@ -126,6 +137,7 @@ export function useGreetingDraftEditor({
     saveGreetingDraft,
     preflightGreeting,
     prepareGreeting,
+    reloadGreetingDraft,
     clearGreetingDraft,
   };
 }

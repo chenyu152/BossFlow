@@ -377,6 +377,7 @@
 .nav-item--active { background: var(--surface-selected) !important; color: var(--status-info) !important; box-shadow: inset 3px 0 0 var(--action-primary); }
 .app-status-badge { border: 1px solid var(--border-subtle); background: var(--surface-subtle); color: var(--status-neutral); }
 .app-status-badge--crawling, .app-status-badge--processing-partial, .app-status-badge--live-status { background: var(--status-info-surface); color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 26%, var(--border-subtle)); }
+.app-status-badge--auto-greeting { background: var(--status-confirmed-surface); color: var(--status-confirmed); border-color: color-mix(in srgb, var(--status-confirmed) 30%, var(--border-subtle)); }
 .app-status-badge--login, .app-status-badge--stopping { background: var(--status-pending-surface); color: var(--status-pending); border-color: color-mix(in srgb, var(--status-pending) 26%, var(--border-subtle)); }
 .app-status-badge--failed { background: var(--status-blocked-surface); color: var(--status-blocked); border-color: color-mix(in srgb, var(--status-blocked) 26%, var(--border-subtle)); }
 

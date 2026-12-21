@@ -45,7 +45,7 @@ STRUCTURED_EVAL_SYSTEM = """你是 BossFlow 的求职岗位精评估诊断助手
 硬性规则：
 - 只能使用输入中真实存在的岗位与简历事实，严禁编造经历、项目指标或公司背景。
 - “当前材料未找到证据”不等于候选人不会，应归入待确认风险点，不得武断断言候选人缺乏该能力。
-- greetings 必须严格包含 2 条不同侧重点的 Boss 直聘打招呼短句（每条不超过 80 字，克制真诚，基于真实匹配点，不编造经历）。
+- greetings 必须严格包含 2 条不同侧重点的 Boss 直聘打招呼短句（每条不超过 80 字，基于真实简历事实，绝不编造未掌握经历：中高匹配时优先采用“您好，我有[简历真实经验A、B]等经验，契合贵司岗位对[JD要求X、Y]的要求，期待沟通”显式对位句式；低匹配时仅陈述真实可迁移经验与对岗位核心场景的关注，并将 greetingReady 设为 "no"）。
 只输出以下合法 JSON 对象：
 ---BOSSFLOW_STRUCTURED_EVAL---
 {"coreDuties":["核心职责1"],"hardThresholds":["硬性门槛1"],"matchedEvidence":[{"requirement":"JD要求","evidence":"cv.md真实证据摘要","strength":"直接匹配|部分相关|待确认"}],"gapsAndRisks":["缺口或模糊风险1"],"resumeTips":["简历前置或补充确认建议1"],"greetings":["话术1（<=80字）","话术2（<=80字）"],"score":3.8,"fitLevel":"High Fit|Worth Reviewing|Weak Match|Skip Unless Strategic","jdClarity":"structured|mixed|vague","scoreReason":"打分核心理由","recommendation":"一句话决策建议","greetingReady":"yes|no","nextAction":"明确下一步动作"}

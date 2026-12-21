@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,18 @@ PIPELINE_META_MARKER = "<!-- bossspider-pipeline:"
 REPORTS_DIR = workspace_path("reports/jobs")
 RESUMES_DIR = workspace_path("output/resumes")
 INTERVIEW_OUTPUT_DIR = workspace_path("output/interview-prep")
-DECISION_STATUSES = {"needs_llm", "needs_review", "ready_to_greet", "greeted", "interviewing", "skipped", "archived"}
+DECISION_STATUSES = {
+    "needs_llm",
+    "needs_review",
+    "ready_to_greet",
+    "greeted",
+    "replied",
+    "resume_sent",
+    "interviewing",
+    "skipped",
+    "archived",
+}
+COMMUNICATED_DECISION_STATUSES = {"greeted", "replied", "resume_sent", "interviewing"}
 
 
 def _pipeline_header() -> str:
@@ -269,14 +281,80 @@ def _item_from_line(line: str, status: str) -> dict[str, Any] | None:
         "requirementAssessedAt": meta.get("requirementAssessedAt", ""),
         "evaluationProfileVersion": _evaluation_profile_version(meta),
         "decisionStatus": meta.get("decisionStatus") or ("needs_review" if meta.get("reportPath") else "needs_llm"),
+        "greetedAt": meta.get("greetedAt", ""),
+        "greetingMethod": meta.get("greetingMethod", ""),
+        "communicated": bool(
+            (meta.get("decisionStatus") in COMMUNICATED_DECISION_STATUSES)
+            or meta.get("greetedAt")
+            or meta.get("communicated")
+        ),
+        "pinned": bool(meta.get("pinned")),
+        "pinnedAt": meta.get("pinnedAt", ""),
+        "liveStatus": meta.get("liveStatus", ""),
+        "liveClosedAt": meta.get("liveClosedAt", ""),
+        "autoEvaluating": bool(meta.get("autoEvaluating")),
+        "firstSeen": meta.get("firstSeen", ""),
+        "lastSeen": meta.get("lastSeen", ""),
         "raw": line,
     }
+
+
+def _enrich_items_with_db_fields(items: list[dict[str, Any]]) -> None:
+    """Fast primary-key enrichment for firstSeen/lastSeen (DB ingestion time) and closed status."""
+    by_project: dict[str, list[dict[str, Any]]] = {}
+    for it in items:
+        proj = str(it.get("project") or "").strip()
+        jid = it.get("jobId")
+        if proj and jid is not None:
+            by_project.setdefault(proj, []).append(it)
+    for proj, proj_items in by_project.items():
+        try:
+            proj_dir = resolve_project(proj)
+            db_path = proj_dir / "jobs_data.db"
+            if not db_path.is_file():
+                continue
+            jids = list({int(it["jobId"]) for it in proj_items if it.get("jobId") is not None})
+            if not jids:
+                continue
+            conn = sqlite3.connect(str(db_path), timeout=5.0)
+            conn.row_factory = sqlite3.Row
+            try:
+                cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+                select_cols = ["id", "first_seen", "last_seen"]
+                has_live = "live_status" in cols
+                if has_live:
+                    select_cols.append("live_status")
+                if "live_closed_at" in cols:
+                    select_cols.append("live_closed_at")
+                placeholders = ",".join("?" for _ in jids)
+                rows = conn.execute(
+                    f"SELECT {', '.join(select_cols)} FROM jobs WHERE id IN ({placeholders})",
+                    jids,
+                ).fetchall()
+                row_map = {int(r["id"]): r for r in rows}
+                for it in proj_items:
+                    row = row_map.get(int(it["jobId"]))
+                    if not row:
+                        continue
+                    if not it.get("firstSeen") and row["first_seen"]:
+                        it["firstSeen"] = str(row["first_seen"])
+                    if row["last_seen"]:
+                        it["lastSeen"] = str(row["last_seen"])
+                    if has_live and row["live_status"]:
+                        it["liveStatus"] = str(row["live_status"])
+                    if "live_closed_at" in row.keys() and row["live_closed_at"]:
+                        it["liveClosedAt"] = str(row["live_closed_at"])
+            finally:
+                conn.close()
+        except Exception:
+            continue
 
 
 def _pipeline_response_from_text(text: str) -> dict[str, Any]:
     _, pending_lines, processed_lines = _split_sections(text)
     pending = [item for line in pending_lines if (item := _item_from_line(line, "pending"))]
     processed = [item for line in processed_lines if (item := _item_from_line(line, "processed"))]
+    _enrich_items_with_db_fields([*pending, *processed])
     return {
         "path": str(PIPELINE_PATH),
         "schemaVersion": _schema_version_from_text(text),
@@ -338,6 +416,10 @@ def _job_line(project: str, job: dict[str, Any]) -> str:
         "matchedTerms",
         "missingTerms",
         "scoredAt",
+        "firstSeen",
+        "lastSeen",
+        "liveStatus",
+        "liveClosedAt",
     ]:
         if field in job:
             meta[field] = job[field]
@@ -423,7 +505,13 @@ def update_pipeline_item_metadata(source_key: str, patch: dict[str, Any]) -> Non
 def update_pipeline_item_status(source_key: str, decision_status: str) -> dict[str, Any]:
     if decision_status not in DECISION_STATUSES:
         raise HTTPException(status_code=400, detail=f"Unsupported decisionStatus: {decision_status}")
-    update_pipeline_item_metadata(source_key, {"decisionStatus": decision_status})
+    patch: dict[str, Any] = {"decisionStatus": decision_status}
+    if decision_status in COMMUNICATED_DECISION_STATUSES:
+        existing = find_pipeline_item(source_key) or {}
+        if not existing.get("greetedAt"):
+            patch["greetedAt"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        patch["communicated"] = True
+    update_pipeline_item_metadata(source_key, patch)
     return read_pipeline()
 
 
@@ -556,6 +644,12 @@ def read_pipeline_report(source_key: str) -> dict[str, Any]:
                 except OSError:
                     pass
                 healed = True
+                try:
+                    from backend.services.greeting_service import sync_greeting_draft_from_report
+
+                    sync_greeting_draft_from_report(source_key)
+                except Exception:
+                    pass
     return {
         "ok": True,
         "sourceKey": source_key,
@@ -603,5 +697,91 @@ def delete_pipeline_item(source_key: str) -> dict[str, Any]:
         "deletedReports": deleted_reports,
         "deletedResumeArtifacts": deleted_resume_artifacts,
         "deletedInterviewArtifacts": deleted_interview_artifacts,
+        **_pipeline_response_from_text(next_text),
+    }
+
+
+def batch_delete_pipeline_items(source_keys: list[str]) -> dict[str, Any]:
+    target_set = {str(k).strip() for k in source_keys if str(k).strip()}
+    if not target_set:
+        return {
+            "ok": False,
+            "deleted": False,
+            "deletedCount": 0,
+            "deletedSourceKeys": [],
+            "deletedReports": [],
+            "deletedResumeArtifacts": [],
+            "deletedInterviewArtifacts": [],
+            **read_pipeline(),
+        }
+    with exclusive_file_lock(PIPELINE_LOCK_PATH):
+        text = _load_pipeline_text_unlocked()
+        lines = text.splitlines()
+        updated: list[str] = []
+        deleted_keys: list[str] = []
+        deleted_reports: list[str] = []
+        deleted_resume_artifacts: list[str] = []
+        deleted_interview_artifacts: list[str] = []
+        for line in lines:
+            meta = _metadata_from_line(line)
+            sk = str(meta.get("sourceKey") or "")
+            if not sk or sk not in target_set:
+                updated.append(line)
+                continue
+            deleted_keys.append(sk)
+            deleted_reports.extend(_safe_delete_report(str(meta.get("reportPath") or "")))
+            deleted_resume_artifacts.extend(_safe_delete_resume_artifact(str(meta.get("resumeSuggestionPath") or "")))
+            deleted_resume_artifacts.extend(_safe_delete_resume_artifact(str(meta.get("resumeDraftPath") or "")))
+            deleted_interview_artifacts.extend(_safe_delete_interview_artifact(str(meta.get("interviewPrepPath") or "")))
+        if not deleted_keys:
+            return {
+                "ok": False,
+                "deleted": False,
+                "deletedCount": 0,
+                "deletedSourceKeys": [],
+                "deletedReports": [],
+                "deletedResumeArtifacts": [],
+                "deletedInterviewArtifacts": [],
+                **_pipeline_response_from_text(text),
+            }
+        next_text = "\n".join(updated).rstrip() + "\n"
+        PIPELINE_PATH.write_text(next_text, encoding="utf-8")
+    return {
+        "ok": True,
+        "deleted": True,
+        "deletedCount": len(deleted_keys),
+        "deletedSourceKeys": deleted_keys,
+        "deletedReports": deleted_reports,
+        "deletedResumeArtifacts": deleted_resume_artifacts,
+        "deletedInterviewArtifacts": deleted_interview_artifacts,
+        **_pipeline_response_from_text(next_text),
+    }
+
+
+def set_pipeline_items_pinned(source_keys: list[str], pinned: bool) -> dict[str, Any]:
+    target_set = {str(k).strip() for k in source_keys if str(k).strip()}
+    now = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    updated_count = 0
+    with exclusive_file_lock(PIPELINE_LOCK_PATH):
+        text = _load_pipeline_text_unlocked()
+        lines = text.splitlines()
+        updated: list[str] = []
+        for line in lines:
+            meta = _metadata_from_line(line)
+            sk = str(meta.get("sourceKey") or "")
+            if not sk or sk not in target_set:
+                updated.append(line)
+                continue
+            meta["pinned"] = bool(pinned)
+            meta["pinnedAt"] = now if pinned else ""
+            updated_count += 1
+            visible = line.split("<!--", 1)[0].rstrip()
+            updated.append(f"{visible} <!-- bossspider: {json.dumps(meta, ensure_ascii=False, separators=(',', ':'))} -->")
+        next_text = "\n".join(updated).rstrip() + "\n"
+        PIPELINE_PATH.write_text(next_text, encoding="utf-8")
+    return {
+        "ok": True,
+        "updatedCount": updated_count,
+        "pinned": bool(pinned),
         **_pipeline_response_from_text(next_text),
     }

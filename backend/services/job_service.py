@@ -126,6 +126,30 @@ def query_jobs(
             item.update(_live_observation_fields(row))
         items.append(item)
     items = apply_scores_to_jobs(project_dir.name, items)
+    try:
+        from backend.services.greeting_service import _JOB_ENCRYPT_ID_RE, load_communicated_lookup
+
+        comm_lookup = load_communicated_lookup(project_dir.name)
+        by_jid = comm_lookup["by_job_id"]
+        by_eid = comm_lookup["by_encrypt_id"]
+        by_url = comm_lookup["by_url"]
+        for item in items:
+            url = str(item.get("url") or "").strip()
+            m = _JOB_ENCRYPT_ID_RE.search(url)
+            eid = m.group(1) if m else ""
+            hit = by_jid.get(int(item["id"])) or (by_eid.get(eid) if eid else None) or (by_url.get(url) if url else None)
+            if hit:
+                item["communicated"] = True
+                item["communicationStage"] = hit["stage"]
+                item["communicationSource"] = hit["source"]
+                item["greetedAt"] = hit["at"]
+            else:
+                item["communicated"] = False
+                item["communicationStage"] = "uncontacted"
+                item["communicationSource"] = ""
+                item["greetedAt"] = ""
+    except Exception:
+        pass
     category_set = {str(value).strip() for value in (categories or []) if str(value).strip()}
     fit_set = {str(value).strip() for value in (fit_levels or []) if str(value).strip()}
     experience_set = {str(value).strip() for value in (experience_risks or []) if str(value).strip()}
@@ -325,3 +349,69 @@ def export_jobs_response(rows: list[dict[str, Any]]) -> Response:
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="boss_jobs_export.xlsx"'},
     )
+
+
+def mark_job_closed_in_db(
+    project_dir: Path,
+    job_id: int | None = None,
+    url: str = "",
+    raw_marker: str = "职位已关闭",
+) -> bool:
+    """Persist closed job observation into jobs_data.db when detected during greeting."""
+    import datetime as dt
+
+    db_path = project_dir / "jobs_data.db"
+    if not db_path.is_file():
+        return False
+    clean_url = str(url or "").strip()
+    if job_id is None and not clean_url:
+        return False
+
+    now = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    live_cols = {
+        "live_status": "TEXT",
+        "live_status_raw": "TEXT",
+        "live_checked_at": "TEXT",
+        "live_closed_at": "TEXT",
+        "live_check_error": "TEXT",
+    }
+    conn = sqlite3.connect(str(db_path), timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        existing = {str(r["name"]) for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+        for col_name, col_type in live_cols.items():
+            if col_name not in existing:
+                conn.execute(f"ALTER TABLE jobs ADD COLUMN {col_name} {col_type}")
+        if job_id is not None:
+            cur = conn.execute(
+                """
+                UPDATE jobs
+                SET live_status = 'closed',
+                    live_status_raw = ?,
+                    live_checked_at = ?,
+                    live_closed_at = CASE WHEN COALESCE(live_closed_at, '') != '' THEN live_closed_at ELSE ? END,
+                    live_check_error = ''
+                WHERE id = ?
+                """,
+                (raw_marker, now, now, int(job_id)),
+            )
+        else:
+            cur = conn.execute(
+                """
+                UPDATE jobs
+                SET live_status = 'closed',
+                    live_status_raw = ?,
+                    live_checked_at = ?,
+                    live_closed_at = CASE WHEN COALESCE(live_closed_at, '') != '' THEN live_closed_at ELSE ? END,
+                    live_check_error = ''
+                WHERE url = ?
+                """,
+                (raw_marker, now, now, clean_url),
+            )
+        conn.commit()
+        return (cur.rowcount or 0) > 0
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
+

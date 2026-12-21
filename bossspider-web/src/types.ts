@@ -213,7 +213,7 @@ export type AgentAccess = {
   httpConfig: AgentMcpConfig | null;
 };
 
-export type Status = 'ready' | 'crawling' | 'login' | 'processing-partial' | 'live-status' | 'stopping' | 'stopped' | 'failed';
+export type Status = 'ready' | 'crawling' | 'login' | 'processing-partial' | 'live-status' | 'auto-greeting' | 'stopping' | 'stopped' | 'failed';
 
 export type ConfigPayload = {
   ok: boolean;
@@ -307,6 +307,11 @@ export type Job = {
   reasons?: string[];
   reasonCodes?: string[];
   scoredAt?: string;
+  isNew?: boolean;
+  communicated?: boolean;
+  communicationStage?: 'uncontacted' | 'greeted' | 'replied' | 'resume_sent' | 'interviewing' | string;
+  communicationSource?: 'pipeline' | 'greeting' | 'boss_sync' | '' | string;
+  greetedAt?: string;
 };
 
 export type DecisionStatus =
@@ -314,6 +319,8 @@ export type DecisionStatus =
   | 'needs_review'
   | 'ready_to_greet'
   | 'greeted'
+  | 'replied'
+  | 'resume_sent'
   | 'interviewing'
   | 'skipped'
   | 'archived';
@@ -403,6 +410,16 @@ export type PipelineItem = {
   requirementAssessedAt: string;
   evaluationProfileVersion: number;
   decisionStatus: DecisionStatus;
+  greetedAt?: string;
+  greetingMethod?: string;
+  communicated?: boolean;
+  pinned?: boolean;
+  pinnedAt?: string;
+  liveStatus?: string;
+  liveClosedAt?: string;
+  autoEvaluating?: boolean;
+  firstSeen?: string;
+  lastSeen?: string;
   raw: string;
 };
 
@@ -495,6 +512,22 @@ export type PipelineDeleteResponse = PipelineResponse & {
   deletedReports: string[];
   deletedResumeArtifacts?: string[];
   deletedInterviewArtifacts?: string[];
+};
+
+export type PipelineBatchDeleteResponse = PipelineResponse & {
+  ok: boolean;
+  deleted: boolean;
+  deletedCount: number;
+  deletedSourceKeys: string[];
+  deletedReports: string[];
+  deletedResumeArtifacts?: string[];
+  deletedInterviewArtifacts?: string[];
+};
+
+export type PipelinePinResponse = PipelineResponse & {
+  ok: boolean;
+  updatedCount: number;
+  pinned: boolean;
 };
 
 export type PipelineReportResponse = {
@@ -1112,6 +1145,10 @@ export type GreetingDraftStatus =
   | 'preparing'
   | 'prepared'
   | 'prepare_failed'
+  | 'auto_sent'
+  | 'platform_greeted'
+  | 'already_communicated'
+  | 'job_closed'
   | 'manually_marked_sent'
   | 'dismissed';
 
@@ -1134,6 +1171,8 @@ export type GreetingDraft = {
   usedAt: string;
   preparedAt?: string;
   lastError?: string;
+  greetingMethod?: string;
+  sentText?: string;
 };
 
 export type GreetingDraftResponse = {
@@ -1168,6 +1207,58 @@ export type GreetingPrepareResponse = {
   message: string;
   draft: GreetingDraft;
   preview: GreetingPreflightPreview;
+};
+
+export type GreetingAutoSendRequest = {
+  sourceKey: string;
+  message?: string;
+  usePlatformDefaultIfEmpty?: boolean;
+  allowExistingConversation?: boolean;
+};
+
+export type GreetingAutoSendResponse = {
+  ok: boolean;
+  status: 'auto-greeting';
+  sourceKey: string;
+  mode: 'custom' | 'platform_default';
+};
+
+export type BatchAutoGreetingRequest = {
+  project: string;
+  jobIds?: number[];
+  sourceKeys?: string[];
+  sendCustomIfAvailable?: boolean;
+  skipCommunicated?: boolean;
+  minScore?: number | null;
+  minDelaySeconds?: number;
+  maxDelaySeconds?: number;
+  maxBatchSize?: number;
+  headless?: boolean;
+};
+
+export type BatchAutoGreetingResponse = {
+  ok: boolean;
+  status: 'auto-greeting';
+  queued: number;
+  skippedCommunicated: number;
+};
+
+export type GreetingEvent = {
+  at: string;
+  sourceKey: string;
+  project: string;
+  jobId: number | null;
+  company: string;
+  title: string;
+  status: string;
+  method: string;
+  messagePreview: string;
+  error: string;
+};
+
+export type GreetingEventsResponse = {
+  ok: boolean;
+  events: GreetingEvent[];
 };
 
 export type TaskStatusResponse = {

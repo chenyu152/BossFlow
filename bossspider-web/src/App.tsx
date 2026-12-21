@@ -667,6 +667,10 @@ export default function App() {
                     void boss.saveConfig({ autoShortlist: enabled });
                   }}
                   accountActivityNewCount={accountActivityNewCount}
+                  taskStatus={boss.status}
+                  onStartBatchAutoGreeting={boss.startBatchAutoGreeting}
+                  onStopTask={() => { void boss.stopTask(); }}
+                  onShowNotice={boss.showNotice}
                 />
               )}
               {activeTab === 'AccountActivity' && (
@@ -724,6 +728,16 @@ export default function App() {
                   targetSourceKey={selectedPipelineKey}
                   targetRequirementId={selectedEvidenceRequirementId}
                   targetRequestId={dashboardTargetRequestId}
+                  project={boss.project}
+                  taskRunning={boss.isRunning}
+                  taskStatus={boss.status}
+                  onAutoSendGreeting={boss.startAutoGreeting}
+                  onStartBatchAutoGreeting={boss.startBatchAutoGreeting}
+                  onStopTask={() => { void boss.stopTask(); }}
+                  onBatchDeleteItems={boss.batchDeletePipelineItems}
+                  onPinItems={boss.pinPipelineItems}
+                  onBatchLlmEvaluate={(keys) => { void boss.queueLlmEvaluatePipelineItems(keys); }}
+                  onShowNotice={boss.showNotice}
                 />
               )}
               {activeTab === 'Evidence' && (
