@@ -78,8 +78,8 @@ PRESET_CAREER_SITES: list[dict[str, Any]] = [
         "badge": "米",
         "accent": "orange",
         "citiesHint": "北京 / 上海 / 深圳 / 武汉 / 南京",
-        "connector": "browser",
-        "listUrl": "https://xiaomi.jobs.feishu.cn/index",
+        "connector": "feishu",
+        "listUrl": "https://xiaomi.jobs.f.mioffice.cn/index",
         "description": "手机终端、澎湃OS、AI 大模型、智能汽车与 IoT 社招",
         "recommended": True,
     },
@@ -92,7 +92,7 @@ PRESET_CAREER_SITES: list[dict[str, Any]] = [
         "accent": "rose",
         "citiesHint": "北京 / 上海 / 深圳 / 武汉 / 天津",
         "connector": "browser",
-        "listUrl": "https://talent.lenovo.com.cn/",
+        "listUrl": "https://jobs.lenovo.com/zh_CN/careers/SearchJobs/{keyword}",
         "description": "AI PC、个人智能体、服务器基础设施与全球研发社招",
         "recommended": True,
     },
@@ -105,7 +105,7 @@ PRESET_CAREER_SITES: list[dict[str, Any]] = [
         "accent": "red",
         "citiesHint": "深圳 / 上海 / 北京 / 东莞 / 杭州 / 西安",
         "connector": "browser",
-        "listUrl": "https://career.huawei.com/reccampportal/portal5/social-recruitment.html",
+        "listUrl": "https://career.huawei.com/cn/social-recruitment-job-list?keyWord={keyword}",
         "description": "终端鸿蒙、昇腾计算、华为云、ICT 与智能汽车解决方案",
         "recommended": True,
     },
@@ -196,7 +196,7 @@ PRESET_CAREER_SITES: list[dict[str, Any]] = [
         "accent": "rose",
         "citiesHint": "上海 / 北京 / 深圳",
         "connector": "browser",
-        "listUrl": "https://job.xiaohongshu.com/social",
+        "listUrl": "https://job.xiaohongshu.com/social/position",
         "description": "社区搜索推荐、多模态大模型、商业化与创作工具研发",
         "recommended": False,
     },
@@ -261,7 +261,7 @@ PRESET_CAREER_SITES: list[dict[str, Any]] = [
         "accent": "emerald",
         "citiesHint": "深圳 / 东莞 / 上海 / 北京 / 成都",
         "connector": "browser",
-        "listUrl": "https://careers.oppo.com/university/oppo/social",
+        "listUrl": "https://career.oppo.com/official/oppo/recruitment/post?recruitType=SOCIAL-RECRUITMENT",
         "description": "AI 手机、ColorOS 系统、端侧大模型与智能硬件研发",
         "recommended": False,
     },
@@ -287,7 +287,7 @@ PRESET_CAREER_SITES: list[dict[str, Any]] = [
         "accent": "sky",
         "citiesHint": "深圳 / 西安 / 上海 / 长沙",
         "connector": "browser",
-        "listUrl": "https://job.byd.com/zpweb/zpweb/bulletinList.do",
+        "listUrl": "https://job.byd.com/portal/pc/#/social/socialMainPageSocial",
         "description": "智能驾驶、智能座舱、整车嵌入式电子与 AI 算法工程",
         "recommended": False,
     },
@@ -353,7 +353,7 @@ def resolve_connector(connector: str, list_url: str) -> str:
     host = (urllib.parse.urlparse(list_url).hostname or "").lower()
     if "careers.tencent.com" in host:
         return "tencent"
-    if ".jobs.feishu.cn" in host and not host.startswith("xiaomi."):
+    if ".jobs.feishu.cn" in host or ".jobs.f.mioffice.cn" in host:
         return "feishu"
     if "mokahr.com" in host:
         return "moka"
@@ -399,6 +399,35 @@ def _compute_next_auto_run(now: dt.datetime, mode: str, time_of_day: str, interv
     return candidate.strftime("%Y-%m-%d %H:%M:%S")
 
 
+_LEGACY_PRESET_URLS: dict[str, set[str]] = {
+    "xiaomi": {"https://xiaomi.jobs.feishu.cn/index"},
+    "lenovo": {"https://talent.lenovo.com.cn/"},
+    "huawei": {"https://career.huawei.com/reccampportal/portal5/social-recruitment.html"},
+    "dji": {"https://apply.careers.dji.com/social-recruitment/dji/170070#/jobs"},
+    "xiaohongshu": {"https://job.xiaohongshu.com/social"},
+    "oppo": {"https://careers.oppo.com/university/oppo/social", "https://career.oppo.com/official/oppo/"},
+    "byd": {"https://job.byd.com/zpweb/zpweb/bulletinList.do"},
+}
+
+
+def _migrate_legacy_presets(sites: list[dict[str, Any]]) -> bool:
+    preset_by_id = {str(p["id"]): p for p in PRESET_CAREER_SITES}
+    changed = False
+    for s in sites:
+        sid = str(s.get("id") or "")
+        legacy_urls = _LEGACY_PRESET_URLS.get(sid)
+        if not legacy_urls:
+            continue
+        cur_url = str(s.get("listUrl") or "").strip()
+        if cur_url in legacy_urls and sid in preset_by_id:
+            p = preset_by_id[sid]
+            s["listUrl"] = p["listUrl"]
+            s["connector"] = p["connector"]
+            s["resolvedConnector"] = resolve_connector(p["connector"], p["listUrl"])
+            changed = True
+    return changed
+
+
 def _load_sites_doc(project_dir: Path) -> dict[str, Any]:
     path = _sites_file(project_dir)
     if not path.is_file():
@@ -408,9 +437,16 @@ def _load_sites_doc(project_dir: Path) -> dict[str, Any]:
         if isinstance(data, dict):
             sites = [s for s in (data.get("sites") or []) if isinstance(s, dict)]
             sched = {**_default_schedule(), **(data.get("schedule") if isinstance(data.get("schedule"), dict) else {})}
-            return {"sites": sites, "schedule": sched}
+            doc = {"sites": sites, "schedule": sched}
+            if _migrate_legacy_presets(sites):
+                _save_sites_doc(project_dir, doc)
+            return doc
         if isinstance(data, list):
-            return {"sites": [s for s in data if isinstance(s, dict)], "schedule": _default_schedule()}
+            sites = [s for s in data if isinstance(s, dict)]
+            doc = {"sites": sites, "schedule": _default_schedule()}
+            if _migrate_legacy_presets(sites):
+                _save_sites_doc(project_dir, doc)
+            return doc
     except Exception:
         pass
     return {"sites": [], "schedule": _default_schedule()}
@@ -900,15 +936,19 @@ def _sync_feishu_site(
     return {"discovered": discovered, "admitted": admitted, "filtered": filtered, "filterReasons": filter_reasons, "seenKeys": seen_keys}
 
 
-_JSON_TITLE_KEYS = ("title", "jobName", "recruitPostName", "positionName", "postName", "job_title", "name")
-_JSON_ID_KEYS = ("id", "postId", "jobId", "positionId", "job_id", "code", "reqId", "publishId")
-_JSON_CITY_KEYS = ("city", "cityName", "locationName", "workLocation", "workCity", "place", "address")
-_JSON_RESP_KEYS = ("description", "responsibility", "duty", "workContent", "jobDuty", "jobDesc", "desc")
-_JSON_REQ_KEYS = ("requirement", "qualification", "jobRequirement", "demand", "condition")
+_JSON_TITLE_KEYS = ("title", "jobName", "jobNameNew", "recruitPostName", "positionName", "positionTitle", "postName", "postTitle", "job_title", "name")
+_JSON_ID_KEYS = ("id", "postId", "jobId", "positionId", "advertisementsIntegrationId", "job_id", "positionCode", "code", "reqId", "publishId")
+_JSON_CITY_KEYS = ("city", "cityName", "locationName", "workLocation", "workCity", "workPlace", "workPlaceStr", "workplaceName", "workArea", "workAddress", "place", "address")
+_JSON_RESP_KEYS = ("description", "responsibility", "mainBusiness", "duty", "workContent", "jobDuty", "jobContent", "jobDesc", "desc")
+_JSON_REQ_KEYS = ("requirement", "jobRequire", "serviceCondition", "qualification", "jobRequirement", "demand", "condition")
 _JSON_URL_KEYS = ("postUrl", "PostURL", "detailUrl", "jobUrl", "applyUrl", "url")
 _JSON_DATE_KEYS = (
     "publish_time",
     "publishTime",
+    "publishDate",
+    "formatPublishTime",
+    "releaseDate",
+    "releaseTime",
     "update_time",
     "updateTime",
     "LastUpdateTime",
@@ -916,7 +956,6 @@ _JSON_DATE_KEYS = (
     "modify_time",
     "modifyTime",
     "postDate",
-    "releaseTime",
     "create_time",
     "createTime",
 )
@@ -946,14 +985,29 @@ def _extract_jobs_from_json_payload(node: Any, base_url: str, out: list[dict[str
             "Requirement",
             "responsibility",
             "Responsibility",
+            "mainBusiness",
+            "jobRequire",
+            "advertisementsIntegrationId",
             "job_category",
             "city_info",
             "workLocation",
             "recruitPostName",
             "RecruitPostName",
             "positionName",
+            "positionCode",
+            "positionDeptName",
+            "formatPublishTime",
             "jobDuty",
             "jobRequirement",
+            "workContent",
+            "serviceCondition",
+            "postId",
+            "postType",
+            "addressDetailList",
+            "competencyType",
+            "jobNature",
+            "workplaceIds",
+            "fatherOrgAliasName",
             "salaryMin",
             "workYears",
         )
@@ -973,6 +1027,10 @@ def _extract_jobs_from_json_payload(node: Any, base_url: str, out: list[dict[str
                 break
         if not city and isinstance(node.get("city_info"), dict):
             city = str(node["city_info"].get("name") or "").strip()
+        if not city and isinstance(node.get("addressDetailList"), list) and node["addressDetailList"]:
+            first_addr = node["addressDetailList"][0]
+            if isinstance(first_addr, dict):
+                city = str(first_addr.get("addressDetail") or first_addr.get("cityName") or "").strip()
         if not city and isinstance(node.get("LocationName"), str):
             city = node["LocationName"].strip()
 
@@ -995,9 +1053,18 @@ def _extract_jobs_from_json_payload(node: Any, base_url: str, out: list[dict[str
         if not item_url and post_id:
             parsed = urllib.parse.urlparse(base_url)
             origin = f"{parsed.scheme}://{parsed.netloc}"
-            if ".jobs.feishu.cn" in (parsed.hostname or "") or "bytedance.com" in (parsed.hostname or ""):
+            host = (parsed.hostname or "").lower()
+            if ".jobs.feishu.cn" in host or ".jobs.f.mioffice.cn" in host or "bytedance.com" in host:
                 seg = next((p for p in (parsed.path or "").split("/") if p), "index")
                 item_url = f"{origin}/{seg}/position/{post_id}/detail"
+            elif "jobs.mihoyo.com" in host:
+                item_url = f"https://jobs.mihoyo.com/#/position/{post_id}"
+            elif "job.xiaohongshu.com" in host:
+                item_url = f"https://job.xiaohongshu.com/social/position/{post_id}"
+            elif "talent.baidu.com" in host:
+                item_url = f"https://talent.baidu.com/jobs/detail/SOCIAL/{post_id}"
+            elif "career.huawei.com" in host:
+                item_url = f"https://career.huawei.com/cn/social-recruitment-job-detail?jobId={post_id}"
 
         posted_at = ""
         for k in _JSON_DATE_KEYS:
@@ -1080,7 +1147,7 @@ def _sync_browser_site(
     candidates: list[dict[str, Any]] = []
     try:
         try:
-            page.listen.start(["api", "post", "job", "position", "recruit", "search", "query", "list"])
+            page.listen.start(r"(?i)(api|post|job|position|recruit|search|query|list|httservice)", is_regex=True)
         except Exception:
             pass
 
@@ -1262,14 +1329,27 @@ def _harvest_browser_candidates(page: Any, current_url: str, out: list[dict[str,
 def _try_type_search_keyword_in_page(page: Any, keyword: str) -> bool:
     try:
         inp = page.ele(
-            "xpath://input[not(@type='hidden') and not(@type='password') and "
+            "xpath://input[not(@type='hidden') and not(@type='password') and not(@type='checkbox') and not(@type='radio') and "
             "(contains(@placeholder, '搜索') or contains(@placeholder, '职位') or "
-            "contains(@placeholder, '岗位') or contains(@placeholder, '关键词') or @type='search')]",
-            timeout=1.5,
+            "contains(@placeholder, '岗位') or contains(@placeholder, '关键词') or "
+            "contains(@placeholder, '关键字') or @type='search' or "
+            "contains(@class, 'search-ipt') or contains(@class, 'search-input'))]",
+            timeout=4.0,
         )
         if not inp:
             return False
         inp.input(f"{keyword}\n", clear=True)
+        try:
+            page.run_js(
+                """
+                const btn = document.querySelector(
+                  '.search-btn, .btn-search, button[class*="search"], [class*="search-btn"], [class*="searchBtn"]'
+                );
+                if (btn && btn.offsetParent !== null) btn.click();
+                """
+            )
+        except Exception:
+            pass
         return True
     except Exception:
         return False
@@ -1279,7 +1359,11 @@ def _fetch_detail_text_in_tab(page: Any, detail_url: str) -> str:
     tab = None
     try:
         tab = page.new_tab(detail_url)
-        time.sleep(1.8)
+        try:
+            tab.set.timeouts(base=8, page_load=12, script=8)
+        except Exception:
+            pass
+        time.sleep(1.5)
         text = str(
             tab.run_js(
                 """
