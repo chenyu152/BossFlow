@@ -23,7 +23,6 @@ import { DetailItem } from './DetailItem';
 import { EvidenceDetailDrawer } from './EvidenceDetailDrawer';
 import { EvidenceDecisionDialog, type EvidenceDecisionInput } from './EvidenceDecisionDialog';
 import { JobDescription } from './JobDescription';
-import { OfficialApplyModal } from './OfficialApplyModal';
 import type {
   DecisionStatus,
   EvidenceClassification,
@@ -319,7 +318,6 @@ export function JobWorkspace({
   const [confirmingEvidenceIds, setConfirmingEvidenceIds] = useState<string[]>([]);
   const [workspaceEvidenceError, setWorkspaceEvidenceError] = useState('');
   const [selectedEvidenceId, setSelectedEvidenceId] = useState('');
-  const [showOfficialApplyModal, setShowOfficialApplyModal] = useState(false);
   const effectiveUrl = job?.url || item.url || '';
   const isOfficialJob = Boolean(
     item.isOfficial
@@ -471,7 +469,6 @@ export function JobWorkspace({
     setWorkspaceEvidenceError('');
     setGreetingPreflight(null);
     setGreetingActionError('');
-    setShowOfficialApplyModal(false);
   }, [item.sourceKey]);
 
   useEffect(() => {
@@ -963,7 +960,7 @@ export function JobWorkspace({
                     </ActionButton>
                   )}
                   {isOfficialJob && effectiveUrl && (
-                    <ActionButton onClick={() => setShowOfficialApplyModal(true)} tone="cyan">
+                    <ActionButton onClick={() => window.open(effectiveUrl, '_blank', 'noopener,noreferrer')} tone="cyan">
                       <ExternalLink size={13} />
                       投递简历
                     </ActionButton>
@@ -1502,7 +1499,7 @@ export function JobWorkspace({
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-900/50 px-3 py-2">
                     <div className="text-xs leading-relaxed text-zinc-300">
-                      该岗位来自 <span className="font-medium text-sky-300">{officialSourceLabel}</span>。点击「投递简历」会在浏览器打开官网页面；未登录请自行登录，检测到未填写的表单项时才提示是否由 AI 辅助填写，确认与提交均由你本人操作。
+                      该岗位来自 <span className="font-medium text-sky-300">{officialSourceLabel}</span>。点击「投递简历」前往官网投递，完成后可在此标记投递进度。
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
                       {(['resume_sent', 'replied', 'interviewing'] as DecisionStatus[]).map((stage) => {
@@ -1523,7 +1520,7 @@ export function JobWorkspace({
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <ActionButton
-                      onClick={() => setShowOfficialApplyModal(true)}
+                      onClick={() => { if (effectiveUrl) window.open(effectiveUrl, '_blank', 'noopener,noreferrer'); }}
                       disabled={!effectiveUrl || item.liveStatus === 'closed'}
                       tone="cyan"
                     >
@@ -1838,23 +1835,6 @@ export function JobWorkspace({
           overview={evidenceOverview}
           jobLabels={jobLabels}
           onClose={() => setSelectedEvidenceId('')}
-        />
-      )}
-      {showOfficialApplyModal && effectiveUrl && (
-        <OfficialApplyModal
-          target={{
-            project: item.project,
-            jobId: item.jobId,
-            sourceKey: item.sourceKey,
-            title: item.title,
-            company: item.company,
-            url: effectiveUrl,
-          }}
-          onClose={() => setShowOfficialApplyModal(false)}
-          onShowNotice={onShowNotice}
-          onMarkSubmitted={() => {
-            onStatusChange('resume_sent');
-          }}
         />
       )}
     </div>

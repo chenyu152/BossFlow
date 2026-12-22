@@ -5,6 +5,7 @@ import hashlib
 import json
 import random
 import re
+import sqlite3
 import threading
 import time
 import urllib.parse
@@ -20,6 +21,8 @@ from backend.schemas.career_sites import (
     CareerSiteUpsertRequest,
 )
 from backend.services.crawler_service import _auto_score_and_shortlist
+from backend.services.job_service import mark_job_closed_in_db
+from backend.services.pipeline_service import find_pipeline_item, update_pipeline_item_metadata
 from backend.services.project_service import find_free_port, project_names, resolve_project
 from backend.services.task_service import TaskManager, capture_task_output
 from backend.services.workspace_service import project_workspace
@@ -554,6 +557,30 @@ def matches_direction_filters(
     return True, "accepted"
 
 
+def _normalize_posted_at(value: Any) -> str:
+    if value is None or value == "":
+        return ""
+    if isinstance(value, (int, float)):
+        ts = float(value)
+        if ts > 1e12:
+            ts /= 1000.0
+        if 946684800 <= ts <= 4102444800:
+            return dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    if text.isdigit() and len(text) in (10, 13):
+        return _normalize_posted_at(int(text))
+    m_cn = re.search(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?", text)
+    if m_cn:
+        return f"{int(m_cn.group(1)):04d}-{int(m_cn.group(2)):02d}-{int(m_cn.group(3)):02d}"
+    m_iso = re.search(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", text)
+    if m_iso:
+        return f"{int(m_iso.group(1)):04d}-{int(m_iso.group(2)):02d}-{int(m_iso.group(3)):02d}"
+    return ""
+
+
 def _strip_html(text: Any) -> str:
     s = str(text or "")
     s = re.sub(r"<br\s*/?>", "\n", s, flags=re.IGNORECASE)
@@ -562,15 +589,28 @@ def _strip_html(text: Any) -> str:
     return re.sub(r"[ \t]+", " ", s).strip()
 
 
-def _compose_jd(responsibility: Any, requirement: Any, extra: Any = "") -> str:
+def _compose_jd(
+    responsibility: Any,
+    requirement: Any,
+    extra: Any = "",
+    *,
+    bonus: Any = "",
+    highlights: Any = "",
+) -> str:
     parts: list[str] = []
     resp = _strip_html(responsibility)
     req = _strip_html(requirement)
+    bon = _strip_html(bonus)
+    hl = _strip_html(highlights)
     ext = _strip_html(extra)
     if resp:
         parts.append(f"岗位职责：\n{resp}" if "职责" not in resp[:12] else resp)
     if req:
         parts.append(f"岗位要求：\n{req}" if "要求" not in req[:12] and "资格" not in req[:12] else req)
+    if bon:
+        parts.append(f"加分项：\n{bon}" if "加分" not in bon[:12] else bon)
+    if hl:
+        parts.append(f"岗位亮点：\n{hl}" if "亮点" not in hl[:12] else hl)
     if ext and ext not in resp and ext not in req:
         parts.append(ext)
     return "\n\n".join(parts).strip()
@@ -584,6 +624,7 @@ def _sync_tencent_site(
     relevance_keywords: Optional[list[str]],
     blacklist_keywords: Optional[list[str]],
     existing_by_key: dict[str, int],
+    keys_needing_backfill: set[str] = frozenset(),
     on_admitted_job: Callable[[dict[str, Any]], None],
     reused_ids: set[int],
     should_stop: Callable[[], bool],
@@ -595,7 +636,9 @@ def _sync_tencent_site(
     enforce_cities = bool(site.get("useDirectionCities", True))
 
     discovered = admitted = filtered = 0
+    filter_reasons = {"title": 0, "city": 0, "blacklist": 0}
     seen_post_ids: set[str] = set()
+    seen_keys: set[str] = set()
 
     for kw in queries:
         if should_stop() or admitted >= max_items:
@@ -631,7 +674,7 @@ def _sync_tencent_site(
                 discovered += 1
                 title = str(post.get("RecruitPostName") or "").strip()
                 city = str(post.get("LocationName") or "").strip()
-                ok, _ = matches_direction_filters(
+                ok, reason_code = matches_direction_filters(
                     title,
                     city,
                     keywords=search_keywords,
@@ -642,10 +685,17 @@ def _sync_tencent_site(
                 )
                 if not ok:
                     filtered += 1
+                    if reason_code == "city_mismatch":
+                        filter_reasons["city"] += 1
+                    elif reason_code == "blacklist_hit":
+                        filter_reasons["blacklist"] += 1
+                    else:
+                        filter_reasons["title"] += 1
                     continue
 
                 job_key = f"official:{site['id']}:{post_id}"
-                if job_key in existing_by_key:
+                seen_keys.add(job_key)
+                if job_key in existing_by_key and job_key not in keys_needing_backfill:
                     reused_ids.add(int(existing_by_key[job_key]))
                     admitted += 1
                     continue
@@ -666,11 +716,16 @@ def _sync_tencent_site(
                 desc = _compose_jd(
                     detail_data.get("Responsibility") or post.get("Responsibility"),
                     detail_data.get("Requirement") or "",
+                    bonus=detail_data.get("ImportantItem") or "",
+                    highlights=detail_data.get("PostLightItem") or "",
                 )
                 exp = str(detail_data.get("RequireWorkYearsName") or post.get("RequireWorkYearsName") or "").strip()
                 post_url = (
                     str(detail_data.get("PostURL") or post.get("PostURL") or "").strip()
                     or f"https://careers.tencent.com/jobdesc.html?postId={post_id}"
+                )
+                posted_at = _normalize_posted_at(
+                    detail_data.get("LastUpdateTime") or post.get("LastUpdateTime")
                 )
                 admitted += 1
                 on_admitted_job(
@@ -683,6 +738,7 @@ def _sync_tencent_site(
                         "edu": "",
                         "desc": desc or title,
                         "url": post_url,
+                        "posted_at": posted_at,
                         "_key": job_key,
                         "_source": f"official:{site['id']}",
                     }
@@ -690,7 +746,7 @@ def _sync_tencent_site(
             if len(posts) < 20:
                 break
 
-    return {"discovered": discovered, "admitted": admitted, "filtered": filtered}
+    return {"discovered": discovered, "admitted": admitted, "filtered": filtered, "filterReasons": filter_reasons, "seenKeys": seen_keys}
 
 
 def _sync_feishu_site(
@@ -750,7 +806,9 @@ def _sync_feishu_site(
     enforce_cities = bool(site.get("useDirectionCities", True))
 
     discovered = admitted = filtered = 0
+    filter_reasons = {"title": 0, "city": 0, "blacklist": 0}
     seen_ids: set[str] = set()
+    seen_keys: set[str] = set()
 
     for kw in queries:
         if should_stop() or admitted >= max_items:
@@ -791,7 +849,7 @@ def _sync_feishu_site(
             if not city and isinstance(city_list, list) and city_list:
                 city = ",".join(str(c.get("name") or "") for c in city_list if isinstance(c, dict) and c.get("name"))
 
-            ok, _ = matches_direction_filters(
+            ok, reason_code = matches_direction_filters(
                 title,
                 city,
                 keywords=search_keywords,
@@ -802,9 +860,16 @@ def _sync_feishu_site(
             )
             if not ok:
                 filtered += 1
+                if reason_code == "city_mismatch":
+                    filter_reasons["city"] += 1
+                elif reason_code == "blacklist_hit":
+                    filter_reasons["blacklist"] += 1
+                else:
+                    filter_reasons["title"] += 1
                 continue
 
             job_key = f"official:{site['id']}:{post_id}"
+            seen_keys.add(job_key)
             if job_key in existing_by_key:
                 reused_ids.add(int(existing_by_key[job_key]))
                 admitted += 1
@@ -812,6 +877,9 @@ def _sync_feishu_site(
 
             desc = _compose_jd(post.get("description"), post.get("requirement"))
             detail_url = f"{origin}/{website_path}/position/{post_id}/detail"
+            posted_at = _normalize_posted_at(
+                post.get("publish_time") or post.get("modify_time") or post.get("create_time")
+            )
             admitted += 1
             on_admitted_job(
                 {
@@ -823,12 +891,13 @@ def _sync_feishu_site(
                     "edu": "",
                     "desc": desc or title,
                     "url": detail_url,
+                    "posted_at": posted_at,
                     "_key": job_key,
                     "_source": f"official:{site['id']}",
                 }
             )
 
-    return {"discovered": discovered, "admitted": admitted, "filtered": filtered}
+    return {"discovered": discovered, "admitted": admitted, "filtered": filtered, "filterReasons": filter_reasons, "seenKeys": seen_keys}
 
 
 _JSON_TITLE_KEYS = ("title", "jobName", "recruitPostName", "positionName", "postName", "job_title", "name")
@@ -837,6 +906,20 @@ _JSON_CITY_KEYS = ("city", "cityName", "locationName", "workLocation", "workCity
 _JSON_RESP_KEYS = ("description", "responsibility", "duty", "workContent", "jobDuty", "jobDesc", "desc")
 _JSON_REQ_KEYS = ("requirement", "qualification", "jobRequirement", "demand", "condition")
 _JSON_URL_KEYS = ("postUrl", "PostURL", "detailUrl", "jobUrl", "applyUrl", "url")
+_JSON_DATE_KEYS = (
+    "publish_time",
+    "publishTime",
+    "update_time",
+    "updateTime",
+    "LastUpdateTime",
+    "lastUpdateTime",
+    "modify_time",
+    "modifyTime",
+    "postDate",
+    "releaseTime",
+    "create_time",
+    "createTime",
+)
 
 
 def _extract_jobs_from_json_payload(node: Any, base_url: str, out: list[dict[str, Any]], depth: int = 0) -> None:
@@ -916,13 +999,32 @@ def _extract_jobs_from_json_payload(node: Any, base_url: str, out: list[dict[str
                 seg = next((p for p in (parsed.path or "").split("/") if p), "index")
                 item_url = f"{origin}/{seg}/position/{post_id}/detail"
 
+        posted_at = ""
+        for k in _JSON_DATE_KEYS:
+            if node.get(k) not in (None, ""):
+                posted_at = _normalize_posted_at(node.get(k))
+                if posted_at:
+                    break
+
+        bonus_txt = ""
+        for k in ("ImportantItem", "bonus", "plus", "prefer", "preferred"):
+            if isinstance(node.get(k), str) and node[k].strip():
+                bonus_txt = node[k].strip()
+                break
+        hl_txt = ""
+        for k in ("PostLightItem", "highlights", "highlight", "welfare"):
+            if isinstance(node.get(k), str) and node[k].strip():
+                hl_txt = node[k].strip()
+                break
+
         out.append(
             {
                 "id": post_id,
                 "title": title_val,
                 "city": city,
-                "desc": _compose_jd(resp_txt, req_txt),
+                "desc": _compose_jd(resp_txt, req_txt, bonus=bonus_txt, highlights=hl_txt),
                 "url": item_url or base_url,
+                "posted_at": posted_at,
             }
         )
         return
@@ -993,8 +1095,8 @@ def _sync_browser_site(
         else:
             page.get(list_url)
             time.sleep(2.8)
-            _harvest_browser_candidates(page, list_url, candidates)
 
+            any_typed = False
             if use_kw:
                 for kw in search_keywords[:5]:
                     if should_stop():
@@ -1002,13 +1104,19 @@ def _sync_browser_site(
                     typed = _try_type_search_keyword_in_page(page, kw)
                     if not typed:
                         break
-                    time.sleep(2.2)
+                    any_typed = True
+                    time.sleep(2.5)
                     _harvest_browser_candidates(page, str(getattr(page, "url", "") or list_url), candidates)
+
+            if not any_typed:
+                _harvest_browser_candidates(page, str(getattr(page, "url", "") or list_url), candidates)
 
         discovered = 0
         admitted = 0
         filtered = 0
+        filter_reasons = {"title": 0, "city": 0, "blacklist": 0}
         seen_identities: set[str] = set()
+        seen_keys: set[str] = set()
 
         for cand in candidates:
             if should_stop() or admitted >= max_items:
@@ -1025,7 +1133,7 @@ def _sync_browser_site(
             discovered += 1
 
             city = str(cand.get("city") or "").strip()
-            ok, _ = matches_direction_filters(
+            ok, reason_code = matches_direction_filters(
                 title,
                 city,
                 keywords=search_keywords,
@@ -1036,17 +1144,34 @@ def _sync_browser_site(
             )
             if not ok:
                 filtered += 1
+                if reason_code == "city_mismatch":
+                    filter_reasons["city"] += 1
+                elif reason_code == "blacklist_hit":
+                    filter_reasons["blacklist"] += 1
+                else:
+                    filter_reasons["title"] += 1
                 continue
 
             job_key = f"official:{site['id']}:{identity}"
+            seen_keys.add(job_key)
             if job_key in existing_by_key:
                 reused_ids.add(int(existing_by_key[job_key]))
                 admitted += 1
                 continue
 
             desc = str(cand.get("desc") or "").strip()
-            if len(desc) < 60 and cand_url and cand_url != list_url:
-                desc = _fetch_detail_text_in_tab(page, cand_url) or desc
+            needs_detail = (
+                len(desc) < 120
+                or desc.endswith(("...", "…"))
+                or (
+                    not cand.get("id")
+                    and not any(k in desc for k in ("任职要求", "岗位要求", "任职资格", "职位要求"))
+                )
+            )
+            if needs_detail and cand_url and cand_url != list_url:
+                detail_text = _fetch_detail_text_in_tab(page, cand_url)
+                if detail_text and len(detail_text) >= len(desc) * 0.6:
+                    desc = detail_text
 
             admitted += 1
             on_admitted_job(
@@ -1059,12 +1184,13 @@ def _sync_browser_site(
                     "edu": "",
                     "desc": desc or title,
                     "url": cand_url,
+                    "posted_at": _normalize_posted_at(cand.get("posted_at")),
                     "_key": job_key,
                     "_source": f"official:{site['id']}",
                 }
             )
 
-        return {"discovered": discovered, "admitted": admitted, "filtered": filtered}
+        return {"discovered": discovered, "admitted": admitted, "filtered": filtered, "filterReasons": filter_reasons, "seenKeys": seen_keys}
     finally:
         try:
             page.quit()
@@ -1088,27 +1214,37 @@ def _harvest_browser_candidates(page: Any, current_url: str, out: list[dict[str,
 
     try:
         dom_items = page.run_js(
-            """
+            r"""
             const results = [];
             const anchors = Array.from(document.querySelectorAll('a[href]'));
+            const badgeRe = /^(热招|急招|急聘|新|新岗位|推荐|置顶|校招|社招|实习|全职|兼职|内推|hot|new|urgent|top)$/i;
+            const navRe = /^(首页|社会招聘|校园招聘|登录|注册|关于我们|投递记录|个人中心|立即申请|查看详情|常见问题|人在大疆|更多|联系我们|加入我们|隐私协议|用户协议)$/;
             for (const a of anchors) {
               const href = a.href || '';
               if (!href || href.startsWith('javascript:')) continue;
               const lower = href.toLowerCase();
+              if (/#\/page\/|\/better-us\b|\/campus\/?$|\/social\/?$|#\/jobs\/?$/.test(lower)) continue;
               const looksLikeJob = /job|position|post|detail|career|apply|recruit|jd/.test(lower);
               if (!looksLikeJob) continue;
               const rawText = (a.innerText || a.textContent || '').trim();
-              if (!rawText || rawText.length < 3 || rawText.length > 220) continue;
-              const lines = rawText.split(/\\n+/).map(s => s.trim()).filter(Boolean);
-              const title = lines[0] || '';
-              if (!title || title.length < 2 || title.length > 80) continue;
-              if (/^(首页|社会招聘|校园招聘|登录|注册|关于我们|投递记录|个人中心|立即申请|查看详情)$/.test(title)) continue;
+              if (!rawText || rawText.length < 3 || rawText.length > 4000) continue;
+              const lines = rawText.split(/\n+/).map(s => s.trim()).filter(Boolean);
+              let titleIdx = 0;
+              while (titleIdx < lines.length && (badgeRe.test(lines[titleIdx]) || lines[titleIdx].length < 2)) {
+                titleIdx++;
+              }
+              const title = lines[titleIdx] || '';
+              if (!title || title.length < 2 || title.length > 90) continue;
+              if (navRe.test(title)) continue;
               const cityMatch = rawText.match(/(北京|上海|广州|深圳|杭州|成都|武汉|南京|苏州|西安|长沙|重庆|厦门|天津|珠海|东莞|合肥|郑州)/);
+              const dateMatch = rawText.match(/(?:发布于|更新于|发布时间|更新时间)?\s*(20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2})/);
+              const bodyLines = lines.slice(titleIdx + 1).filter(l => l !== '|' && !/^发布于/.test(l));
               results.push({
                 title,
                 city: cityMatch ? cityMatch[1] : '',
                 url: href,
-                desc: lines.slice(1).join(' ')
+                posted_at: dateMatch ? dateMatch[1] : '',
+                desc: bodyLines.join('\n')
               });
               if (results.length >= 80) break;
             }
@@ -1162,6 +1298,10 @@ def _fetch_detail_text_in_tab(page: Any, detail_url: str) -> str:
             )
             or ""
         ).strip()
+        if text:
+            m = re.search(r"(职位描述|岗位职责|工作职责|职位介绍)\s*[:：]?", text)
+            if m and 0 < m.start() < 600:
+                text = text[m.start():].strip()
         return text
     except Exception:
         return ""
@@ -1215,6 +1355,129 @@ def _resolve_target_sites(project_dir: Path, site_ids: Optional[list[str]]) -> t
     return all_sites, target_sites
 
 
+_OFFICIAL_CLOSED_MARKERS = (
+    "该职位已停止招聘",
+    "该岗位已停止招聘",
+    "职位已关闭",
+    "岗位已关闭",
+    "职位已下线",
+    "岗位已下线",
+    "职位不存在",
+    "岗位不存在",
+    "该职位已招满",
+    "招聘已结束",
+    "职位已失效",
+    "position is closed",
+    "no longer available",
+)
+
+
+def _check_official_job_still_open(
+    connector: str,
+    site: dict[str, Any],
+    job_key: str,
+    url: str,
+    http_session: Optional[requests.Session] = None,
+) -> str:
+    """Confirm whether a previously-stored official job missing from latest list is truly closed."""
+    sess = http_session or requests.Session()
+    post_id = job_key.split(":", 2)[2] if job_key.count(":") >= 2 else ""
+    try:
+        if connector == "tencent" and post_id:
+            resp = sess.get(
+                "https://careers.tencent.com/tencentcareer/api/post/ByPostId",
+                params={"timestamp": int(time.time() * 1000), "postId": post_id, "language": "zh-cn"},
+                headers=_HTTP_HEADERS,
+                timeout=10,
+            )
+            if not resp.ok:
+                return "unknown"
+            data = (resp.json() or {}).get("Data")
+            if not data or not str(data.get("RecruitPostName") or "").strip():
+                return "closed"
+            return "open"
+        if connector == "feishu" and post_id and url:
+            parsed = urllib.parse.urlparse(url)
+            origin = f"{parsed.scheme}://{parsed.netloc}"
+            path_parts = [p for p in (parsed.path or "").split("/") if p]
+            website_path = path_parts[0] if path_parts else "index"
+            resp = sess.get(
+                f"{origin}/api/v1/job/posts/{post_id}",
+                headers={**_HTTP_HEADERS, "website-path": website_path, "Referer": url},
+                timeout=10,
+            )
+            if resp.status_code in (404, 410):
+                return "closed"
+            if resp.ok:
+                payload = resp.json() if "json" in (resp.headers.get("content-type") or "").lower() else {}
+                if isinstance(payload, dict) and payload.get("code") not in (0, "0", None):
+                    return "closed"
+                if isinstance(payload, dict) and payload.get("data"):
+                    return "open"
+        if url.startswith(("http://", "https://")):
+            resp = sess.get(url, headers=_HTTP_HEADERS, timeout=10, allow_redirects=True)
+            if resp.status_code in (404, 410):
+                return "closed"
+            if resp.ok:
+                body = (resp.text or "")[:12000].lower()
+                if any(m in body for m in _OFFICIAL_CLOSED_MARKERS):
+                    return "closed"
+    except Exception:
+        return "unknown"
+    return "unknown"
+
+
+def _verify_missing_official_jobs(
+    project_dir: Path,
+    site: dict[str, Any],
+    connector: str,
+    seen_keys: set[str],
+    *,
+    http_session: Optional[requests.Session] = None,
+    max_checks: int = 12,
+) -> int:
+    """Verify official jobs from this site that disappeared from the latest sync list."""
+    db_path = project_dir / "jobs_data.db"
+    if not db_path.is_file():
+        return 0
+    source_tag = f"official:{site['id']}"
+    conn = sqlite3.connect(str(db_path), timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+        has_live = "live_status" in cols
+        where_open = "AND COALESCE(live_status, '') != 'closed'" if has_live else ""
+        rows = conn.execute(
+            f"SELECT id, job_key, title, url FROM jobs WHERE source = ? {where_open} ORDER BY last_seen ASC LIMIT 200",
+            (source_tag,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    missing_rows = [r for r in rows if str(r["job_key"] or "") not in seen_keys]
+    closed_count = 0
+    for row in missing_rows[:max_checks]:
+        status = _check_official_job_still_open(
+            connector,
+            site,
+            str(row["job_key"] or ""),
+            str(row["url"] or ""),
+            http_session=http_session,
+        )
+        if status == "closed":
+            jid = int(row["id"])
+            mark_job_closed_in_db(project_dir, jid, str(row["url"] or ""))
+            sk = f"{project_dir.name}:{jid}"
+            try:
+                if find_pipeline_item(sk):
+                    update_pipeline_item_metadata(sk, {"liveStatus": "closed"})
+            except Exception:
+                pass
+            closed_count += 1
+            print(f"  [CLOSED] 官网岗位已下线/关闭: [{site.get('company')}] {row['title']}")
+    return closed_count
+
+
 def sync_career_sites_now(
     project_name: Optional[str],
     site_ids: Optional[list[str]] = None,
@@ -1240,6 +1503,20 @@ def sync_career_sites_now(
 
     existing_index = load_existing_job_index(db_path)
     existing_by_key: dict[str, int] = dict(existing_index.get("by_job_key") or {})
+    keys_needing_backfill: set[str] = set()
+    if Path(db_path).is_file():
+        try:
+            conn_bf = sqlite3.connect(db_path, timeout=5.0)
+            cols_bf = {str(r[1]) for r in conn_bf.execute("PRAGMA table_info(jobs)").fetchall()}
+            if "posted_at" in cols_bf:
+                for row_bf in conn_bf.execute(
+                    "SELECT job_key FROM jobs WHERE source LIKE 'official:%' AND COALESCE(posted_at, '') = ''"
+                ).fetchall():
+                    if row_bf[0]:
+                        keys_needing_backfill.add(str(row_bf[0]))
+            conn_bf.close()
+        except Exception:
+            pass
 
     total_discovered = 0
     total_admitted = 0
@@ -1310,6 +1587,7 @@ def sync_career_sites_now(
                     relevance_keywords=relevance_keywords,
                     blacklist_keywords=blacklist_keywords,
                     existing_by_key=existing_by_key,
+                    keys_needing_backfill=keys_needing_backfill,
                     on_admitted_job=on_admitted_job,
                     reused_ids=reused_ids,
                     should_stop=should_stop,
@@ -1354,9 +1632,30 @@ def sync_career_sites_now(
             site["lastFilteredCount"] = stats["filtered"]
             site["lastInsertedCount"] = site_inserted
             site["lastError"] = ""
+            seen_keys = set(stats.get("seenKeys") or set())
+            site_closed = 0
+            if stats["discovered"] > 0 and not should_stop():
+                site_closed = _verify_missing_official_jobs(
+                    project_dir,
+                    site,
+                    connector,
+                    seen_keys,
+                    http_session=http_session,
+                )
+            site["lastClosedCount"] = site_closed
+            reasons = stats.get("filterReasons") or {}
+            reason_parts = []
+            if reasons.get("title"):
+                reason_parts.append(f"标题未命中目标词 {reasons['title']}")
+            if reasons.get("city"):
+                reason_parts.append(f"城市不符 {reasons['city']}")
+            if reasons.get("blacklist"):
+                reason_parts.append(f"命中排除词 {reasons['blacklist']}")
+            reason_suffix = f"（{' / '.join(reason_parts)}）" if reason_parts else ""
+            closed_suffix = f"，核验已关闭 {site_closed} 条" if site_closed else ""
             print(
                 f"  [OK] {site.get('name')} 巡检完成：扫描 {stats['discovered']} 条，"
-                f"方向过滤排除 {stats['filtered']} 条，命中 {stats['admitted']} 条，新增入库 {site_inserted} 条"
+                f"过滤排除 {stats['filtered']} 条{reason_suffix}，命中 {stats['admitted']} 条，新增入库 {site_inserted} 条{closed_suffix}"
             )
         except Exception as exc:
             site["lastSyncAt"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")

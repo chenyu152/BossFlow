@@ -25,3 +25,14 @@ class JobCreateRequest(BaseModel):
     desc: str = ""
     url: str = ""
     security_id: str = ""
+
+
+class JobsBatchDeleteRequest(BaseModel):
+    project: str
+    jobIds: list[int] = Field(..., min_length=1)
+
+
+class JobsPinRequest(BaseModel):
+    project: str
+    jobIds: list[int] = Field(..., min_length=1)
+    pinned: bool = True

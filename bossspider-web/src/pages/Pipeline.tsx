@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, BookOpenText, BrainCircuit, CheckSquare, FileText, Loader2, MessageSquareText, PanelLeftClose, PanelLeftOpen, Pin, PinOff, RefreshCw, Send, Square, Trash2, X } from 'lucide-react';
+import { ArrowDownWideNarrow, BookOpenText, BrainCircuit, CheckSquare, ExternalLink, FileText, Loader2, MessageSquareText, PanelLeftClose, PanelLeftOpen, Pin, PinOff, RefreshCw, Send, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -325,6 +325,7 @@ export function Pipeline({
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const lastClickedIndexRef = useRef<number>(-1);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; item: PipelineItem } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [evidenceFocus, setEvidenceFocus] = useState<{ sourceKey: string; requestId: number } | null>(null);
   const evaluatingSet = new Set(llmEvaluatingKeys);
   const suggestingSet = new Set(resumeSuggestingKeys);
@@ -536,15 +537,19 @@ export function Pipeline({
 
   useEffect(() => {
     if (!contextMenu) return undefined;
+    const onPointerDown = (e: MouseEvent) => {
+      if (contextMenuRef.current?.contains(e.target as Node)) return;
+      setContextMenu(null);
+    };
     const close = () => setContextMenu(null);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setContextMenu(null);
     };
-    window.addEventListener('click', close);
+    window.addEventListener('mousedown', onPointerDown, true);
     window.addEventListener('keydown', onKey);
     window.addEventListener('scroll', close, true);
     return () => {
-      window.removeEventListener('click', close);
+      window.removeEventListener('mousedown', onPointerDown, true);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('scroll', close, true);
     };
@@ -1259,6 +1264,7 @@ export function Pipeline({
         const suffix = targetKeys.length > 1 ? `（已选 ${targetKeys.length} 项）` : '';
         return (
           <div
+            ref={contextMenuRef}
             role="menu"
             style={{ left: contextMenu.x, top: contextMenu.y }}
             onClick={(e) => e.stopPropagation()}
@@ -1321,6 +1327,21 @@ export function Pipeline({
               <BrainCircuit size={13} className="text-indigo-300" />
               <span>执行 LLM 精评{suffix}</span>
             </button>
+            {contextMenu.item.url && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const u = contextMenu.item.url;
+                  setContextMenu(null);
+                  window.open(u, '_blank', 'noopener,noreferrer');
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-zinc-900"
+              >
+                <ExternalLink size={13} className="text-sky-400" />
+                <span>打开招聘链接</span>
+              </button>
+            )}
             <div className="my-1 border-t border-zinc-800" />
             <button
               type="button"

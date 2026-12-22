@@ -58,7 +58,7 @@ from backend.schemas.mock_interview import (
     MockInterviewCreateRequest,
     MockInterviewStoryDraftRequest,
 )
-from backend.schemas.jobs import JobCreateRequest, JobLiveStatusUpdateRequest
+from backend.schemas.jobs import JobCreateRequest, JobLiveStatusUpdateRequest, JobsBatchDeleteRequest, JobsPinRequest
 from backend.schemas.pipeline import (
     AddJobsToPipelineRequest,
     EvaluatePipelineItemRequest,
@@ -139,7 +139,14 @@ from backend.services.mock_interview_service import (
     stream_mock_interview_answer,
     submit_mock_interview_answer,
 )
-from backend.services.job_service import create_job, export_jobs_response, get_job_by_id, query_jobs
+from backend.services.job_service import (
+    create_job,
+    delete_jobs,
+    export_jobs_response,
+    get_job_by_id,
+    query_jobs,
+    set_jobs_pinned,
+)
 from backend.services.live_status_service import start_live_status_update_task
 from backend.services.login_state_service import login_state
 from backend.services.llm_evaluation_service import llm_evaluate_pipeline_item
@@ -527,6 +534,18 @@ def score_job_rows(payload: ScoreJobsRequest):
 @app.post("/api/jobs/live-status/update")
 def update_job_live_status(payload: JobLiveStatusUpdateRequest):
     return start_live_status_update_task(resolve_project(payload.project), payload, task_manager)
+
+
+@app.post("/api/jobs/batch-delete")
+def batch_delete_jobs(payload: JobsBatchDeleteRequest):
+    with project_workspace(_workspace_project(payload.project)):
+        return delete_jobs(resolve_project(payload.project), payload.jobIds)
+
+
+@app.post("/api/jobs/pin")
+def pin_jobs(payload: JobsPinRequest):
+    with project_workspace(_workspace_project(payload.project)):
+        return set_jobs_pinned(resolve_project(payload.project), payload.jobIds, payload.pinned)
 
 
 @app.get("/api/pipeline")

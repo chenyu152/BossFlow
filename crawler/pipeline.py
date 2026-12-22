@@ -345,6 +345,8 @@ def process_one(
     }
     if custom_source:
         result['_source'] = custom_source
+    if raw.get('posted_at'):
+        result['posted_at'] = str(raw['posted_at']).strip()
     if url:
         result['url'] = url
     return result

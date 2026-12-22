@@ -34,6 +34,7 @@ export function useTasks({
   const wasRunningRef = useRef(false);
   const liveTickRef = useRef(0);
   const seenLogCountRef = useRef(0);
+  const lastLogTailRef = useRef('');
 
   const parsedLogs = useMemo(() => logs.map(parseLog), [logs]);
   const recentLogs = parsedLogs.slice(-6);
@@ -71,7 +72,14 @@ export function useTasks({
         } else {
           liveTickRef.current = 0;
         }
-        if (!firstStatusLoad.current && wasRunningRef.current && !data.running) {
+        const prevTail = lastLogTailRef.current;
+        const nextTail = nextLogs.length ? nextLogs[nextLogs.length - 1] : '';
+        lastLogTailRef.current = nextTail;
+        const fastTaskCompleted = !firstStatusLoad.current
+          && !data.running
+          && nextTail !== prevTail
+          && (nextTail.includes('任务结束') || nextTail.includes('巡检汇总'));
+        if ((!firstStatusLoad.current && wasRunningRef.current && !data.running) || fastTaskCompleted) {
           await Promise.allSettled([
             refreshJobs(true),
             refreshDashboardJobs(),

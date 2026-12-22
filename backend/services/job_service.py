@@ -172,6 +172,9 @@ def query_jobs(
         }
         keys = set(row.keys())
         raw_source = row["source"] if "source" in keys else "boss"
+        item["postedAt"] = str(row["posted_at"] or "") if "posted_at" in keys else ""
+        item["pinned"] = bool(row["pinned"]) if "pinned" in keys else False
+        item["pinnedAt"] = str(row["pinned_at"] or "") if "pinned_at" in keys else ""
         item.update(describe_job_source(raw_source, item["company"], item["url"]))
         if "live_status" in keys:
             item.update(_live_observation_fields(row))
@@ -291,6 +294,9 @@ def get_jobs_by_ids(project_dir: Path, job_ids: list[int]) -> list[dict[str, Any
         }
         keys = set(row.keys())
         raw_source = row["source"] if "source" in keys else "boss"
+        item["postedAt"] = str(row["posted_at"] or "") if "posted_at" in keys else ""
+        item["pinned"] = bool(row["pinned"]) if "pinned" in keys else False
+        item["pinnedAt"] = str(row["pinned_at"] or "") if "pinned_at" in keys else ""
         item.update(describe_job_source(raw_source, item["company"], item["url"]))
         if "live_status" in keys:
             item.update(_live_observation_fields(row))
@@ -481,4 +487,53 @@ def mark_job_closed_in_db(
         return False
     finally:
         conn.close()
+
+
+def delete_jobs(project_dir: Path, job_ids: list[int]) -> dict[str, Any]:
+    """Delete selected jobs from jobs_data.db."""
+    ids = sorted({int(jid) for jid in job_ids if int(jid) > 0})
+    if not ids:
+        return {"ok": True, "deleted": 0, "deletedIds": []}
+    db_path = project_dir / "jobs_data.db"
+    if not db_path.is_file():
+        return {"ok": True, "deleted": 0, "deletedIds": []}
+    placeholders = ",".join("?" for _ in ids)
+    conn = sqlite3.connect(str(db_path), timeout=10.0)
+    try:
+        cur = conn.execute(f"DELETE FROM jobs WHERE id IN ({placeholders})", ids)
+        conn.commit()
+        deleted = max(0, int(cur.rowcount or 0))
+    finally:
+        conn.close()
+    return {"ok": True, "deleted": deleted, "deletedIds": ids}
+
+
+def set_jobs_pinned(project_dir: Path, job_ids: list[int], pinned: bool = True) -> dict[str, Any]:
+    """Pin or unpin jobs in jobs_data.db."""
+    import datetime as dt
+
+    ids = sorted({int(jid) for jid in job_ids if int(jid) > 0})
+    if not ids:
+        return {"ok": True, "updated": 0, "pinned": pinned}
+    db_path = project_dir / "jobs_data.db"
+    if not db_path.is_file():
+        return {"ok": True, "updated": 0, "pinned": pinned}
+    now = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S") if pinned else ""
+    placeholders = ",".join("?" for _ in ids)
+    conn = sqlite3.connect(str(db_path), timeout=10.0)
+    try:
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+        if "pinned" not in cols:
+            conn.execute("ALTER TABLE jobs ADD COLUMN pinned INTEGER DEFAULT 0")
+        if "pinned_at" not in cols:
+            conn.execute("ALTER TABLE jobs ADD COLUMN pinned_at TEXT DEFAULT ''")
+        cur = conn.execute(
+            f"UPDATE jobs SET pinned = ?, pinned_at = ? WHERE id IN ({placeholders})",
+            (1 if pinned else 0, now, *ids),
+        )
+        conn.commit()
+        updated = max(0, int(cur.rowcount or 0))
+    finally:
+        conn.close()
+    return {"ok": True, "updated": updated, "pinned": pinned, "jobIds": ids}
 

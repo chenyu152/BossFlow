@@ -67,6 +67,12 @@ def init_db(conn: sqlite3.Connection):
     columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
     if "security_id" not in columns:
         conn.execute("ALTER TABLE jobs ADD COLUMN security_id TEXT")
+    if "posted_at" not in columns:
+        conn.execute("ALTER TABLE jobs ADD COLUMN posted_at TEXT DEFAULT ''")
+    if "pinned" not in columns:
+        conn.execute("ALTER TABLE jobs ADD COLUMN pinned INTEGER DEFAULT 0")
+    if "pinned_at" not in columns:
+        conn.execute("ALTER TABLE jobs ADD COLUMN pinned_at TEXT DEFAULT ''")
     conn.execute('CREATE INDEX IF NOT EXISTS idx_jobs_city ON jobs(city)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_jobs_title ON jobs(title)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen)')
@@ -188,6 +194,7 @@ def upsert_jobs(jobs: Iterable[dict], db_file=None) -> dict:
             existing = conn.execute(
                 'SELECT id FROM jobs WHERE job_key = ?', (key,)
             ).fetchone()
+            posted_at = str(job.get('posted_at') or '').strip()
             payload = (
                 key,
                 title,
@@ -215,9 +222,10 @@ def upsert_jobs(jobs: Iterable[dict], db_file=None) -> dict:
                     SET title = ?, company = ?, city = ?, salary = ?, avg = ?,
                         tier = ?, exp = ?, edu = ?, cats_json = ?, kw_json = ?,
                         desc = ?, url = ?, source = ?, last_seen = ?,
-                        crawled_at = ?, is_new = 0, security_id = ?, raw_json = ?
+                        crawled_at = ?, is_new = 0, security_id = ?, raw_json = ?,
+                        posted_at = CASE WHEN ? != '' THEN ? ELSE COALESCE(posted_at, '') END
                     WHERE job_key = ?
-                ''', payload[1:] + (key,))
+                ''', payload[1:] + (posted_at, posted_at, key))
                 updated += 1
                 updated_ids.append(row_id)
                 id_by_key[key] = row_id
@@ -226,10 +234,10 @@ def upsert_jobs(jobs: Iterable[dict], db_file=None) -> dict:
                     INSERT INTO jobs (
                         job_key, title, company, city, salary, avg, tier, exp,
                         edu, cats_json, kw_json, desc, url, source, first_seen,
-                        last_seen, crawled_at, is_new, security_id, raw_json
+                        last_seen, crawled_at, is_new, security_id, raw_json, posted_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-                ''', payload[:15] + (payload[14], payload[15], payload[16], payload[17]))
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                ''', payload[:15] + (payload[14], payload[15], payload[16], payload[17], posted_at))
                 inserted += 1
                 row_id = int(cursor.lastrowid or 0)
                 if row_id > 0:

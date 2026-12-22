@@ -8,6 +8,8 @@ import {
   ListPlus,
   Loader2,
   MapPin,
+  Pin,
+  PinOff,
   Play,
   Plus,
   RefreshCw,
@@ -16,10 +18,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { bossApi } from '../api';
 import { JobDescription } from '../components/JobDescription';
-import { OfficialApplyModal, type OfficialApplyTarget } from '../components/OfficialApplyModal';
 import type {
   CareerConnectorType,
   CareerSiteConfig,
@@ -163,7 +164,8 @@ export function CareerSites({
   const [activeCompanyDrawerId, setActiveCompanyDrawerId] = useState<string>('');
   const [selectedDrawerJob, setSelectedDrawerJob] = useState<Job | null>(null);
   const [drawerJobSearch, setDrawerJobSearch] = useState('');
-  const [officialApplyTarget, setOfficialApplyTarget] = useState<OfficialApplyTarget | null>(null);
+  const [drawerContextMenu, setDrawerContextMenu] = useState<{ x: number; y: number; job: Job } | null>(null);
+  const drawerContextMenuRef = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(async (silent = false) => {
     if (!project) return;
@@ -183,11 +185,60 @@ export function CareerSites({
     void load();
   }, [load]);
 
+  const onRefreshJobsRef = useRef(onRefreshJobs);
+  onRefreshJobsRef.current = onRefreshJobs;
+  const prevTaskRunningRef = useRef(taskRunning);
+
   useEffect(() => {
-    if (!taskRunning) {
+    const wasRunning = prevTaskRunningRef.current;
+    prevTaskRunningRef.current = taskRunning;
+    if (wasRunning && !taskRunning) {
       void load(true);
+      onRefreshJobsRef.current();
     }
   }, [taskRunning, load]);
+
+  useEffect(() => {
+    if (!drawerContextMenu) return undefined;
+    const onPointerDown = (e: MouseEvent) => {
+      if (drawerContextMenuRef.current?.contains(e.target as Node)) return;
+      setDrawerContextMenu(null);
+    };
+    const close = () => setDrawerContextMenu(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawerContextMenu(null); };
+    window.addEventListener('mousedown', onPointerDown, true);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown, true);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [drawerContextMenu]);
+
+  const handleDeleteOfficialJob = async (job: Job) => {
+    if (!window.confirm(`确定删除官网岗位「${job.company} · ${job.title}」吗？`)) return;
+    try {
+      await bossApi.deleteJobs(project, [job.id]);
+      if (selectedDrawerJob?.id === job.id) {
+        setSelectedDrawerJob(null);
+      }
+      onShowNotice?.(`已删除岗位：${job.title}`);
+      onRefreshJobs();
+    } catch (err) {
+      onShowNotice?.(`删除失败：${(err as Error).message}`);
+    }
+  };
+
+  const handlePinOfficialJob = async (job: Job, pinned: boolean) => {
+    try {
+      await bossApi.pinJobs(project, [job.id], pinned);
+      onShowNotice?.(pinned ? `已置顶：${job.title}` : `已取消置顶：${job.title}`);
+      onRefreshJobs();
+    } catch (err) {
+      onShowNotice?.(`操作失败：${(err as Error).message}`);
+    }
+  };
 
   const pipelineByJobId = useMemo(() => {
     const map = new Map<number, PipelineItem>();
@@ -340,6 +391,10 @@ export function CareerSites({
       await load(true);
       onShowNotice?.(`已启动「${card.company}」招聘官网巡检，匹配当前方向的新岗位将实时入库`);
       onRefreshJobs();
+      window.setTimeout(() => {
+        void load(true);
+        onRefreshJobs();
+      }, 2200);
     } catch (err) {
       setError((err as Error).message || '启动官网巡检失败');
     } finally {
@@ -418,7 +473,12 @@ export function CareerSites({
   );
   const activeDrawerJobs = useMemo(() => {
     if (!activeDrawerCard) return [];
-    const list = jobsBySource.get(`official:${activeDrawerCard.id}`) || [];
+    const list = [...(jobsBySource.get(`official:${activeDrawerCard.id}`) || [])].sort((a, b) => {
+      const pa = a.pinned ? 1 : 0;
+      const pb = b.pinned ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      return (b.score ?? -1) - (a.score ?? -1);
+    });
     const q = drawerJobSearch.trim().toLowerCase();
     if (!q) return list;
     return list.filter((j) => `${j.title} ${j.city} ${j.desc}`.toLowerCase().includes(q));
@@ -506,6 +566,11 @@ export function CareerSites({
               <span className="career-filter-chip">
                 城市：{df.cities.length ? df.cities.join('、') : '不限'}
               </span>
+              {df.relevanceKeywords.length > 0 && (
+                <span className="career-filter-chip" title="标题需包含其中任一目标词才会被收录；可在“调整筛选词”中修改或清空">
+                  目标词：{df.relevanceKeywords.slice(0, 6).join(' / ')}{df.relevanceKeywords.length > 6 ? ` 等 ${df.relevanceKeywords.length} 项` : ''}
+                </span>
+              )}
               {df.blacklistKeywords.length > 0 && (
                 <span className="career-filter-chip">
                   排除词：{df.blacklistKeywords.slice(0, 5).join('、')}{df.blacklistKeywords.length > 5 ? ` 等 ${df.blacklistKeywords.length} 项` : ''}
@@ -818,7 +883,7 @@ export function CareerSites({
       {/* Company Official Jobs Drawer */}
       {activeDrawerCard && (
         <div
-          className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[1px]"
+          className="fixed inset-x-0 bottom-0 top-12 z-50 flex justify-end bg-black/50 backdrop-blur-[1px]"
           onClick={() => setActiveCompanyDrawerId('')}
         >
           <div
@@ -841,7 +906,7 @@ export function CareerSites({
                     </span>
                   </div>
                   <div className="mt-0.5 text-xs text-zinc-500">
-                    已复用当前求职方向过滤无关岗位；点击「投递简历」打开官网，按需使用 AI 辅助填表。
+                    已复用当前求职方向过滤无关岗位；点击「投递简历」前往官网投递。
                   </div>
                 </div>
               </div>
@@ -934,16 +999,34 @@ export function CareerSites({
                           key={j.id}
                           type="button"
                           onClick={() => setSelectedDrawerJob(j)}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            const x = Math.min(event.clientX, window.innerWidth - 220);
+                            const y = Math.min(event.clientY, window.innerHeight - 250);
+                            setDrawerContextMenu({ x, y, job: j });
+                          }}
                           className={`w-full rounded-lg border p-3 text-left transition-colors ${
                             selected
                               ? 'border-indigo-500 bg-indigo-950/25'
                               : 'border-zinc-800 bg-zinc-900/30 hover:border-zinc-700'
                           }`}
                         >
-                          <div className="text-xs font-semibold text-zinc-100 line-clamp-2">{j.title}</div>
+                          <div className="flex items-start gap-1.5">
+                            {j.pinned && (
+                              <span className="mt-0.5 inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-800/70 bg-amber-950/35 px-1 py-0.2 text-[10px] font-medium text-amber-300">
+                                <Pin size={9} />置顶
+                              </span>
+                            )}
+                            <div className="text-xs font-semibold text-zinc-100 line-clamp-2">{j.title}</div>
+                          </div>
                           <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
-                            <span>{j.city || '城市不限'}</span>
-                            {j.score ? (
+                            <span>
+                              {j.city || '城市不限'}
+                              {j.postedAt ? ` · 发布 ${j.postedAt.slice(5, 10)}` : ''}
+                            </span>
+                            {j.liveStatus === 'closed' ? (
+                              <span className="font-medium text-red-400">已关闭</span>
+                            ) : j.score ? (
                               <span className="font-mono text-indigo-400">粗筛 {j.score.toFixed(1)}</span>
                             ) : null}
                           </div>
@@ -968,6 +1051,17 @@ export function CareerSites({
                               <span>{selectedDrawerJob.company}</span>
                               <span>·</span>
                               <span>{selectedDrawerJob.city || '不限'}</span>
+                              {selectedDrawerJob.postedAt && (
+                                <>
+                                  <span>·</span>
+                                  <span>官网发布 {selectedDrawerJob.postedAt}</span>
+                                </>
+                              )}
+                              {selectedDrawerJob.liveStatus === 'closed' && (
+                                <span className="rounded border border-red-800/70 bg-red-950/35 px-1.5 py-0.5 text-[11px] font-medium text-red-300">
+                                  已关闭
+                                </span>
+                              )}
                               {selectedDrawerJob.exp && (
                                 <>
                                   <span>·</span>
@@ -986,14 +1080,7 @@ export function CareerSites({
                             {selectedDrawerJob.url && (
                               <button
                                 type="button"
-                                onClick={() => setOfficialApplyTarget({
-                                  project,
-                                  jobId: selectedDrawerJob.id,
-                                  sourceKey: pipelineByJobId.get(selectedDrawerJob.id)?.sourceKey || '',
-                                  title: selectedDrawerJob.title,
-                                  company: selectedDrawerJob.company,
-                                  url: selectedDrawerJob.url,
-                                })}
+                                onClick={() => window.open(selectedDrawerJob.url, '_blank', 'noopener,noreferrer')}
                                 className="career-btn career-btn--primary"
                               >
                                 <ExternalLink size={13} />
@@ -1023,6 +1110,15 @@ export function CareerSites({
                                 <span>加入候选并精评</span>
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => { void handleDeleteOfficialJob(selectedDrawerJob); }}
+                              className="career-btn !border-red-900/50 !text-red-400 hover:!bg-red-950/35"
+                              title="从岗位库删除该岗位"
+                            >
+                              <Trash2 size={13} />
+                              <span>删除</span>
+                            </button>
                           </div>
                         </div>
 
@@ -1214,25 +1310,87 @@ export function CareerSites({
         </div>
       )}
 
-      {/* Official Apply Modal */}
-      {officialApplyTarget && (
-        <OfficialApplyModal
-          target={officialApplyTarget}
-          onClose={() => setOfficialApplyTarget(null)}
-          onShowNotice={onShowNotice}
-          onMarkSubmitted={async () => {
-            let sk = officialApplyTarget.sourceKey;
-            if (!sk && officialApplyTarget.jobId != null) {
-              await bossApi.addJobsToPipeline(project, [officialApplyTarget.jobId]);
-              sk = `${project}:${officialApplyTarget.jobId}`;
-            }
-            if (sk) {
-              await bossApi.updatePipelineStatus(sk, 'resume_sent');
-            }
-            onRefreshJobs();
-          }}
-        />
-      )}
+      {drawerContextMenu && (() => {
+        const j = drawerContextMenu.job;
+        const pipeItem = pipelineByJobId.get(j.id);
+        return (
+          <div
+            ref={drawerContextMenuRef}
+            role="menu"
+            style={{ left: drawerContextMenu.x, top: drawerContextMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-[85] min-w-48 rounded-lg border border-zinc-700 bg-zinc-950 p-1.5 text-xs text-zinc-200 shadow-2xl"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setDrawerContextMenu(null);
+                void handlePinOfficialJob(j, !j.pinned);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-zinc-900"
+            >
+              {j.pinned ? <PinOff size={13} className="text-amber-300" /> : <Pin size={13} className="text-amber-300" />}
+              <span>{j.pinned ? '取消置顶' : '置顶岗位'}</span>
+            </button>
+            {pipeItem ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setDrawerContextMenu(null);
+                  setActiveCompanyDrawerId('');
+                  onOpenPipelineItem?.(pipeItem.sourceKey);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-zinc-900"
+              >
+                <CheckCircle2 size={13} className="text-emerald-400" />
+                <span>打开候选工作台</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setDrawerContextMenu(null);
+                  onAddToPipeline(j, true);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-zinc-900"
+              >
+                <ListPlus size={13} className="text-indigo-400" />
+                <span>加入候选并精评</span>
+              </button>
+            )}
+            {j.url && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setDrawerContextMenu(null);
+                  window.open(j.url, '_blank', 'noopener,noreferrer');
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-zinc-900"
+              >
+                <ExternalLink size={13} className="text-sky-400" />
+                <span>打开招聘链接</span>
+              </button>
+            )}
+            <div className="my-1 border-t border-zinc-800" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setDrawerContextMenu(null);
+                void handleDeleteOfficialJob(j);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-red-300 hover:bg-red-950/40"
+            >
+              <Trash2 size={13} />
+              <span>删除岗位</span>
+            </button>
+          </div>
+        );
+      })()}
     </div>
   );
 }

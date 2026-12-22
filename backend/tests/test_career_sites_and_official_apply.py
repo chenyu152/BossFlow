@@ -57,6 +57,7 @@ class _FakeCareerHttpSession:
                                 "RecruitPostName": f"AI Agent 研发工程师 ({kw})",
                                 "LocationName": "深圳",
                                 "Responsibility": "负责大模型 Agent 架构设计与工具调用研发",
+                                "LastUpdateTime": "2026年12月20日",
                                 "PostURL": "https://careers.tencent.com/jobdesc.html?postId=1001",
                             },
                             {
@@ -83,10 +84,14 @@ class _FakeCareerHttpSession:
             )
         if "post/ByPostId" in url:
             post_id = str((params or {}).get("postId") or "")
+            if post_id == "9999":
+                return _FakeHttpResponse({"Data": None})
             return _FakeHttpResponse(
                 {
                     "Data": {
                         "PostId": post_id,
+                        "RecruitPostName": "AI Agent 研发工程师",
+                        "LastUpdateTime": "2026年12月20日",
                         "Responsibility": "1. 负责企业级 AI Agent 核心框架与 RAG 检索系统研发。",
                         "Requirement": "1. 熟练掌握 Python、LLM 应用开发与 LangGraph。",
                         "RequireWorkYearsName": "3年以上",
@@ -241,6 +246,36 @@ class CareerSitesAndOfficialApplyTest(unittest.TestCase):
             tencent_only = query_jobs(self.project_dir, sources=["official:tencent"])
             self.assertEqual(tencent_only["total"], 1)
             self.assertEqual(tencent_only["items"][0]["sourceLabel"], "腾讯官网")
+            self.assertEqual(tencent_only["items"][0]["postedAt"], "2026-12-20")
+
+            # Seed an older Tencent job (9999) that will be missing in next sync and returns Data=None on ByPostId
+            from crawler.db import upsert_jobs
+            upsert_jobs(
+                [
+                    {
+                        "title": "AI Agent 架构师（已下线测试）",
+                        "company": "腾讯",
+                        "city": "深圳",
+                        "salary": "薪资面议",
+                        "avg": 0,
+                        "tier": "<8K",
+                        "exp": "",
+                        "edu": "",
+                        "cats": ["通用"],
+                        "kw": [],
+                        "desc": "测试下线岗位",
+                        "url": "https://careers.tencent.com/jobdesc.html?postId=9999",
+                        "posted_at": "2026-11-01",
+                        "_key": "official:tencent:9999",
+                        "_source": "official:tencent",
+                    }
+                ],
+                str(self.project_dir / "jobs_data.db"),
+            )
+            sync_career_sites_now(self.project_name, site_ids=["tencent"], http_session=fake_http)
+            after_close = query_jobs(self.project_dir, sources=["official:tencent"])
+            closed_row = next(j for j in after_close["items"] if "9999" in j["url"])
+            self.assertEqual(closed_row["liveStatus"], "closed")
 
             boss_only = query_jobs(self.project_dir, sources=["boss"])
             self.assertEqual(boss_only["total"], 0)

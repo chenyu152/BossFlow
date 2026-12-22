@@ -262,6 +262,7 @@ export type Job = {
   url: string;
   firstSeen: string;
   lastSeen: string;
+  postedAt?: string;
   liveStatus?: 'open' | 'closed' | 'unknown' | '';
   liveStatusRaw?: string;
   liveCheckedAt?: string;
@@ -315,6 +316,8 @@ export type Job = {
   source?: string;
   isOfficial?: boolean;
   sourceLabel?: string;
+  pinned?: boolean;
+  pinnedAt?: string;
 };
 
 export type DecisionStatus =

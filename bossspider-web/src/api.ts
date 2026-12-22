@@ -317,6 +317,20 @@ export const bossApi = {
     });
   },
 
+  deleteJobs(project: string, jobIds: number[]) {
+    return request<{ ok: boolean; deleted: number; deletedIds: number[] }>('/api/jobs/batch-delete', {
+      method: 'POST',
+      body: JSON.stringify({ project, jobIds }),
+    });
+  },
+
+  pinJobs(project: string, jobIds: number[], pinned: boolean) {
+    return request<{ ok: boolean; updated: number; pinned: boolean }>('/api/jobs/pin', {
+      method: 'POST',
+      body: JSON.stringify({ project, jobIds, pinned }),
+    });
+  },
+
   getAccountActivity(project: string, tab: AccountActivityTab = 'all', page = 1, pageSize = 30, search = '', newOnly = false, options: { profileProject?: string; matchStatus?: string; importStatus?: string; jobStatus?: string; actionableOnly?: boolean } = {}) {
     const params = new URLSearchParams({ project, matchProject: project, tab, page: String(page), pageSize: String(pageSize), search, newOnly: String(newOnly), profileProject: options.profileProject || project });
     if (options.matchStatus && options.matchStatus !== 'all') params.set('matchStatus', options.matchStatus);

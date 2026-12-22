@@ -1,5 +1,4 @@
-import { BookOpenText, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useAppTranslation } from '../i18n';
 
 type DescriptionSection = {
@@ -22,12 +21,13 @@ const HEADING_LABELS: Record<string, string> = {
   加分项: '加分项',
   优先条件: '加分项',
   优先考虑: '加分项',
+  岗位亮点: '岗位亮点',
+  职位亮点: '岗位亮点',
   福利待遇: '其他信息',
-  职位亮点: '其他信息',
   其他: '其他信息',
 };
 
-const HEADING_RE = /[【\[\(（「『]?(岗位职责|工作职责|职位描述|工作内容|职责描述|核心职责|任职要求|岗位要求|任职资格|任职条件|职位要求|加分项|优先条件|优先考虑|福利待遇|职位亮点|其他)[】\]\)）」』]?/g;
+const HEADING_RE = /[【\[\(（「『]?(岗位职责|工作职责|职位描述|工作内容|职责描述|核心职责|任职要求|岗位要求|任职资格|任职条件|职位要求|加分项|优先条件|优先考虑|岗位亮点|职位亮点|福利待遇|其他)[】\]\)）」』]?/g;
 const NUMBER_RE = /(?:^|\s)(?:\d{1,2}\s*[、.．)）]|[（(]\s*\d{1,2}\s*[)）])/g;
 
 function cleanText(text: string) {
@@ -114,14 +114,10 @@ function parseDescription(text: string): DescriptionSection[] {
   return sections.length ? sections : [{ title: 'Description', items: [normalized] }];
 }
 
-function DescriptionContent({ sections, compact = false }: { sections: DescriptionSection[]; compact?: boolean }) {
-  const visibleSections = compact
-    ? sections.map((section) => ({ ...section, items: section.items.slice(0, 4) }))
-    : sections;
-
+function DescriptionContent({ sections }: { sections: DescriptionSection[] }) {
   return (
     <div className="space-y-4">
-      {visibleSections.map((section) => (
+      {sections.map((section) => (
         <section key={section.title} className="space-y-2">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">{section.title}</h4>
           <ol className="space-y-2">
@@ -142,10 +138,7 @@ function DescriptionContent({ sections, compact = false }: { sections: Descripti
 
 export function JobDescription({ text }: { text?: string }) {
   const { t } = useAppTranslation();
-  const [open, setOpen] = useState(false);
   const sections = useMemo(() => parseDescription(text || ''), [text]);
-  const itemCount = sections.reduce((sum, section) => sum + section.items.length, 0);
-  const hasMore = itemCount > 6 || sections.length > 2;
 
   if (!text?.trim()) {
     return (
@@ -160,55 +153,10 @@ export function JobDescription({ text }: { text?: string }) {
 
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <div className="text-xs text-zinc-500">{t('jobs.description')}</div>
-        <button
-          onClick={() => setOpen(true)}
-          className="inline-flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
-        >
-          <BookOpenText size={13} />
-          {t('jobs.viewFullJd')}
-        </button>
+      <div className="mb-1.5 text-xs text-zinc-500">{t('jobs.description')}</div>
+      <div className="rounded border border-zinc-800/50 bg-zinc-900/50 p-3.5">
+        <DescriptionContent sections={sections} />
       </div>
-      <div className="rounded border border-zinc-800/50 bg-zinc-900/50 p-3">
-        <DescriptionContent sections={sections.slice(0, 2)} compact />
-        {hasMore && (
-          <button
-            onClick={() => setOpen(true)}
-            className="mt-3 text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
-          >
-            {t('jobs.showAllItems', { count: itemCount })}
-          </button>
-        )}
-      </div>
-
-      {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-6 py-5"
-          onClick={() => setOpen(false)}
-        >
-          <div
-            className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-4 border-b border-zinc-800 px-5 py-4">
-              <div className="flex min-w-0 items-center gap-2">
-                <BookOpenText size={16} className="text-indigo-400" />
-                <h3 className="truncate text-base font-semibold text-zinc-100">{t('jobs.jobDetails')}</h3>
-              </div>
-              <button
-                onClick={() => setOpen(false)}
-                className="rounded border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 transition-colors"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="overflow-auto px-8 py-6">
-              <DescriptionContent sections={sections} />
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

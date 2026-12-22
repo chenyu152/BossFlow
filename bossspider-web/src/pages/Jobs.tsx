@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownWideNarrow, ArrowUpRight, CheckCircle2, CheckSquare, Download, ExternalLink, Funnel, Globe, ListPlus, Loader2, MessageSquareText, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Wand2, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpRight, CheckCircle2, CheckSquare, Download, ExternalLink, Funnel, Globe, ListPlus, Loader2, MessageSquareText, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, Square, Trash2, Wand2, X } from 'lucide-react';
 import { useAppTranslation } from '../i18n';
 import { bossApi } from '../api';
 import { BatchAutoGreetingDialog, describeBusyBrowserTask, type BatchGreetingCandidate } from '../components/BatchAutoGreetingDialog';
 import { DetailItem } from '../components/DetailItem';
 import { JobDescription } from '../components/JobDescription';
-import { OfficialApplyModal, type OfficialApplyTarget } from '../components/OfficialApplyModal';
 import type { BatchAutoGreetingRequest, BatchAutoGreetingResponse, Job, PipelineItem, PipelineResponse, Status } from '../types';
 
 function parseTime(value?: string) {
@@ -92,8 +91,9 @@ export function Jobs({
   const [hideInPipeline, setHideInPipeline] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [showAddDialog, setShowAddDialog] = useState(false);
-  const [officialApplyTarget, setOfficialApplyTarget] = useState<OfficialApplyTarget | null>(null);
   const [batchGreetTargets, setBatchGreetTargets] = useState<Job[] | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; job: Job } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [addForm, setAddForm] = useState({ title: '', company: '', city: '', salary: '', exp: '', edu: '', desc: '', url: '' });
   const [autoFineReview, setAutoFineReview] = useState(() => (
     window.localStorage.getItem('bossflow.jobs.autoFineReview') !== 'false'
@@ -270,10 +270,17 @@ export function Jobs({
   }, [categoryFilter, cityFilter, commFilter, educationFilter, experienceFilter, hideInPipeline, jobs, minAvgFilter, pipelineLookup, scoreFilter, sourceFilter]);
 
   const displayJobs = useMemo(() => {
-    if (sortByScore) return [...filteredJobs].sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-    if (updateTimeSort === 'last_seen_desc') return [...filteredJobs].sort((a, b) => parseTime(b.lastSeen) - parseTime(a.lastSeen));
-    if (updateTimeSort === 'last_seen_asc') return [...filteredJobs].sort((a, b) => parseTime(a.lastSeen) - parseTime(b.lastSeen));
-    return filteredJobs;
+    const pinnedFirst = (a: Job, b: Job) => {
+      const pa = a.pinned ? 1 : 0;
+      const pb = b.pinned ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      if (pa && pb) return parseTime(b.pinnedAt) - parseTime(a.pinnedAt);
+      return 0;
+    };
+    if (sortByScore) return [...filteredJobs].sort((a, b) => pinnedFirst(a, b) || (b.score ?? -1) - (a.score ?? -1));
+    if (updateTimeSort === 'last_seen_desc') return [...filteredJobs].sort((a, b) => pinnedFirst(a, b) || parseTime(b.lastSeen) - parseTime(a.lastSeen));
+    if (updateTimeSort === 'last_seen_asc') return [...filteredJobs].sort((a, b) => pinnedFirst(a, b) || parseTime(a.lastSeen) - parseTime(b.lastSeen));
+    return [...filteredJobs].sort((a, b) => pinnedFirst(a, b));
   }, [filteredJobs, sortByScore, updateTimeSort]);
   const totalPages = Math.max(1, Math.ceil(displayJobs.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -369,6 +376,60 @@ export function Jobs({
     window.addEventListener('mouseup', stopDrag);
     return () => window.removeEventListener('mouseup', stopDrag);
   }, []);
+
+  useEffect(() => {
+    if (!contextMenu) return undefined;
+    const onPointerDown = (e: MouseEvent) => {
+      if (contextMenuRef.current?.contains(e.target as Node)) return;
+      setContextMenu(null);
+    };
+    const close = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setContextMenu(null); };
+    window.addEventListener('mousedown', onPointerDown, true);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown, true);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [contextMenu]);
+
+  const handleDeleteJobs = async (targets: Job[]) => {
+    const ids = targets.map((j) => j.id);
+    if (!ids.length) return;
+    const msg = ids.length === 1
+      ? `确定从岗位库中删除「${targets[0].company} · ${targets[0].title}」吗？`
+      : `确定从岗位库中批量删除已选的 ${ids.length} 个岗位吗？`;
+    if (!window.confirm(msg)) return;
+    try {
+      const res = await bossApi.deleteJobs(project, ids);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        ids.forEach((id) => next.delete(id));
+        return next;
+      });
+      if (selectedJob && ids.includes(selectedJob.id)) {
+        setSelectedJob(null);
+      }
+      onShowNotice?.(`已删除 ${res.deleted} 个岗位`);
+      onRefresh();
+    } catch (err) {
+      onShowNotice?.(`删除岗位失败：${(err as Error).message}`);
+    }
+  };
+
+  const handlePinJobs = async (targets: Job[], pinned: boolean) => {
+    const ids = targets.map((j) => j.id);
+    if (!ids.length) return;
+    try {
+      await bossApi.pinJobs(project, ids, pinned);
+      onShowNotice?.(pinned ? `已置顶 ${ids.length} 个岗位` : `已取消置顶 ${ids.length} 个岗位`);
+      onRefresh();
+    } catch (err) {
+      onShowNotice?.(`更新置顶状态失败：${(err as Error).message}`);
+    }
+  };
 
   const toggleJob = (jobId: number) => {
     setSelectedIds((current) => {
@@ -498,6 +559,9 @@ export function Jobs({
   const liveStatusText = (job: Job) => {
     const status = observedStatusOf(job);
     if (status === 'closed_observed') return t('jobs.liveClosed');
+    if (job.isOfficial && job.postedAt) {
+      return `发布 ${compactDate(job.postedAt)}`;
+    }
     const day = compactDate(job.lastSeen);
     return day ? `${day} 更新` : t('jobs.liveRecentlySeen');
   };
@@ -512,6 +576,7 @@ export function Jobs({
   const liveStatusTitle = (job: Job) => {
     const observedAt = job.recruitmentObservedAt || job.liveCheckedAt;
     return [
+      job.postedAt ? `官网发布时间：${job.postedAt}` : '',
       job.lastSeen ? `${t('jobs.lastSeenAt')} ${job.lastSeen}` : '',
       observedAt ? `${t('jobs.liveCheckedAt')} ${observedAt}` : '',
     ]
@@ -674,6 +739,14 @@ export function Jobs({
               </button>
             )}
             <button onClick={() => onAddToPipeline(selectedJobs, autoFineReview)} className="jobs-selection-bar__primary"><ListPlus size={14} />{t('jobs.addSelected')}</button>
+            <button
+              type="button"
+              onClick={() => { void handleDeleteJobs(selectedJobs); }}
+              className="!border-red-900/60 !text-red-300 hover:!bg-red-950/40"
+              title="从岗位库批量删除已选岗位"
+            >
+              <Trash2 size={14} />删除已选
+            </button>
             <button onClick={() => setSelectedIds(new Set())}>{t('jobs.clear')}</button>
           </div>
         </div>
@@ -886,6 +959,12 @@ export function Jobs({
                 return (
                 <tr
                   key={job.id}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    const x = Math.min(event.clientX, window.innerWidth - 220);
+                    const y = Math.min(event.clientY, window.innerHeight - 250);
+                    setContextMenu({ x, y, job });
+                  }}
                   onMouseDown={(event) => beginRowDrag(event, index)}
                   onMouseEnter={() => updateRowDrag(index)}
                   onClick={() => openJobDetails(job)}
@@ -904,6 +983,11 @@ export function Jobs({
                   </td>
                   <td className="px-3.5 py-2.5">
                     <div className="flex items-center gap-1.5 min-w-0">
+                      {job.pinned && (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-800/70 bg-amber-950/35 px-1.5 py-0.2 text-[10px] font-medium text-amber-300" title="已置顶">
+                          <Pin size={10} />置顶
+                        </span>
+                      )}
                       <span className="font-medium text-[13px] text-zinc-100 truncate" title={job.title}>{job.title}</span>
                       {job.isNew && (
                         <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-400">
@@ -1011,9 +1095,19 @@ export function Jobs({
           <div className="w-[30rem] border-l border-zinc-800 bg-zinc-950 flex flex-col shrink-0">
             <div className="flex items-center justify-between p-4 border-b border-zinc-800">
               <h3 className="font-semibold text-zinc-100">{t('jobs.jobDetails')}</h3>
-              <button onClick={() => setSelectedJob(null)} className="text-zinc-500 hover:text-zinc-300">
-                <X size={16} />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => { void handleDeleteJobs([selectedJob]); }}
+                  className="rounded border border-red-900/60 p-1 text-red-400 hover:bg-red-950/40"
+                  title="删除该岗位"
+                >
+                  <Trash2 size={14} />
+                </button>
+                <button onClick={() => setSelectedJob(null)} className="text-zinc-500 hover:text-zinc-300">
+                  <X size={16} />
+                </button>
+              </div>
             </div>
             <div className="p-4 flex-1 overflow-y-auto space-y-5">
               {(() => {
@@ -1043,16 +1137,9 @@ export function Jobs({
                   selectedJob.url && (
                     <button
                       type="button"
-                      onClick={() => setOfficialApplyTarget({
-                        project,
-                        jobId: selectedJob.id,
-                        sourceKey: pipelineLookup.find(selectedJob)?.sourceKey || '',
-                        title: selectedJob.title,
-                        company: selectedJob.company,
-                        url: selectedJob.url,
-                      })}
+                      onClick={() => window.open(selectedJob.url, '_blank', 'noopener,noreferrer')}
                       className="flex items-center justify-center gap-1.5 rounded bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 transition-colors"
-                      title="在浏览器打开该企业招聘官网投递页面；未登录可自行登录，若有未填项会提示是否按需使用 AI 辅助填写"
+                      title="打开该企业招聘官网投递页面"
                     >
                       <ExternalLink size={14} />
                       <span>投递简历</span>
@@ -1097,8 +1184,11 @@ export function Jobs({
                   <span className="text-xs text-zinc-500">{t('jobs.liveStatus')}</span>
                   <span className={`inline-flex rounded border px-2 py-1 text-xs ${liveStatusClass(selectedJob)}`}>{liveStatusText(selectedJob)}</span>
                 </div>
+                {selectedJob.postedAt && (
+                  <div className="mt-2 text-xs text-zinc-400">官网发布时间：{selectedJob.postedAt}</div>
+                )}
                 {selectedJob.lastSeen && (
-                  <div className="mt-2 text-xs text-zinc-500">{t('jobs.lastSeenAt')} {selectedJob.lastSeen}</div>
+                  <div className="mt-1 text-xs text-zinc-500">{t('jobs.lastSeenAt')} {selectedJob.lastSeen}</div>
                 )}
                 {(selectedJob.recruitmentObservedAt || selectedJob.liveCheckedAt) && (
                   <div className="mt-1 text-xs text-zinc-500">{t('jobs.liveCheckedAt')} {selectedJob.recruitmentObservedAt || selectedJob.liveCheckedAt}</div>
@@ -1232,24 +1322,90 @@ export function Jobs({
           onStart={onStartBatchAutoGreeting}
         />
       )}
-      {officialApplyTarget && (
-        <OfficialApplyModal
-          target={officialApplyTarget}
-          onClose={() => setOfficialApplyTarget(null)}
-          onShowNotice={onShowNotice}
-          onMarkSubmitted={async () => {
-            let sk = officialApplyTarget.sourceKey;
-            if (!sk && officialApplyTarget.jobId != null) {
-              await bossApi.addJobsToPipeline(project, [officialApplyTarget.jobId]);
-              sk = `${project}:${officialApplyTarget.jobId}`;
-            }
-            if (sk) {
-              await bossApi.updatePipelineStatus(sk, 'resume_sent');
-            }
-            onRefresh();
-          }}
-        />
-      )}
+      {contextMenu && (() => {
+        const targetIsMulti = selectedIds.has(contextMenu.job.id) && selectedIds.size > 1;
+        const targets = targetIsMulti ? selectedJobs : [contextMenu.job];
+        const suffix = targets.length > 1 ? `（已选 ${targets.length} 项）` : '';
+        const allPinned = targets.every((j) => j.pinned);
+        const pipeEntry = pipelineLookup.find(contextMenu.job);
+        return (
+          <div
+            ref={contextMenuRef}
+            role="menu"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-[80] min-w-48 rounded-lg border border-zinc-700 bg-zinc-950 p-1.5 text-xs text-zinc-200 shadow-2xl"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                void handlePinJobs(targets, !allPinned);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-zinc-900"
+            >
+              {allPinned ? <PinOff size={13} className="text-amber-300" /> : <Pin size={13} className="text-amber-300" />}
+              <span>{allPinned ? `取消置顶${suffix}` : `置顶岗位${suffix}`}</span>
+            </button>
+            {pipeEntry && targets.length === 1 ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setContextMenu(null);
+                  onOpenPipelineItem?.(pipeEntry.sourceKey);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-zinc-900"
+              >
+                <CheckCircle2 size={13} className="text-emerald-400" />
+                <span>打开候选工作台</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setContextMenu(null);
+                  onAddToPipeline(targets, autoFineReview);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-zinc-900"
+              >
+                <ListPlus size={13} className="text-indigo-400" />
+                <span>加入候选岗位{suffix}</span>
+              </button>
+            )}
+            {contextMenu.job.url && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const u = contextMenu.job.url;
+                  setContextMenu(null);
+                  window.open(u, '_blank', 'noopener,noreferrer');
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left hover:bg-zinc-900"
+              >
+                <ExternalLink size={13} className="text-sky-400" />
+                <span>打开招聘链接</span>
+              </button>
+            )}
+            <div className="my-1 border-t border-zinc-800" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                void handleDeleteJobs(targets);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-red-300 hover:bg-red-950/40"
+            >
+              <Trash2 size={13} />
+              <span>删除岗位{suffix}</span>
+            </button>
+          </div>
+        );
+      })()}
     </div>
   );
 }
