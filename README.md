@@ -1,151 +1,189 @@
-<div align="center">
+# BossFlow · AI 求职助手
 
-# 🚀 BossFlow
+**想去的公司今天招什么？把 BOSS 直聘和企业官网的职位放进同一张表。**
 
-**本地优先的 AI 求职工作台 | Local-First AI Job Search Workbench**
+内置 22 家企业招聘官网。选好公司和筛选条件，BossFlow 可以定时检查新岗位。看到感兴趣的职位，再用自己的项目经历逐条核对要求，决定简历写什么、面试练什么。
 
-*把岗位采集、筛选评估、材料准备和面试准备组织为一条可回溯、严谨不编造的工作流。*
+**[下载 Windows x64 最新版](https://github.com/chenyu152/BossFlow/releases/latest)**　·　[26 秒看官网巡检](media/BossFlow-Sites.mp4)　·　[51 秒看完整流程](media/BossFlow-Demo.mp4)　·　[快速上手](#start)　·　[接入 Agent](#agent)　·　[源码运行](#dev)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://python.org)
-[![React](https://img.shields.io/badge/React-18.0+-61DAFB?logo=react&logoColor=black)](https://react.dev)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![MCP Powered](https://img.shields.io/badge/MCP-Supported-8A2BE2)](BOSSFLOW_MCP_SKILLS_SPEC.md)
-[![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local-success)](#-设计边界与隐私承诺)
+[![BossFlow 功能预览，点击查看完整视频](media/preview.gif)](media/BossFlow-Demo.mp4)
 
-[核心特性](#-核心特性) • [快速开始](#-快速开始) • [架构设计](#-架构设计) • [MCP--Agent-联动](#-mcp--agent-联动) • [贡献指南](#-贡献指南)
+> Windows 用户在 Releases → Assets 中选择 `.exe` 安装包，无需单独安装 Python 或 Node.js。动图和短片使用 v1.1.8 的示例数据，完整版后半段使用早期界面。
 
-<br/>
+## 从发现岗位到准备面试
 
-<img src="./image/Dashboard.png" alt="BossFlow 仪表盘概览" width="100%" />
+### 1. 把想去的公司放在一起看
 
-</div>
+假设你在深圳或广州找 AI 应用开发岗，想关注小米和安克创新。在「招聘官网」选择「智能硬件与终端」，打开两家公司的开关。设置每天 09:00 巡检，应用保持运行时，就能按当前方向的关键词、城市和排除词检查新职位。
 
----
+![招聘官网内置 22 家企业，可按行业、城市、公司名等筛选](media/sites.png)
 
-## 💡 为什么选择 BossFlow？
+<details>
+<summary>看图操作 · 选择行业和公司，设置自动巡检</summary>
 
-传统的求职方式常常面临 **海投效率低下**、**AI 乱编履历被面试官戳穿** 等痛点。
+**选择「智能硬件与终端」**，用公司卡片右上角的开关选择要关注的企业。
 
-**BossFlow** 重新定义了个人求职流水线：
-- 🛡️ **数据完全本地存储**：岗位库、基础简历、证据库与 Cookie 全部保留在你的电脑上，不上传任何第三方云端。
-- 🔍 **事实约束型 AI**：AI 绝不假造未确认的经历，每一条简历建议与面试准备都严格基于你的实际证据。
-- 📦 **多求职方向隔离**：针对“AI 算法”、“前端开发”、“产品经理”等不同目标，独立隔离岗位库与简历版本。
-- 🤖 **本地 MCP 接口支持**：原生支持 MCP 协议，无缝联动 Claude Code, Trae, Codex 等 AI Agent。
+![智能硬件与终端分组中的七家企业](media/hardware.png)
 
----
+打开「定时巡检」，**启用后台自动巡检**，选择「每天固定时间」或「按固定间隔小时」，调整时间后保存。下图展示尚未开启的设置窗口。
 
-## ✨ 界面预览与核心特性
+![招聘官网定时巡检设置，默认示例时间为上午九点](media/schedule.png)
 
-### 1. 自动化岗位发现与粗评分数
-支持 Boss 直聘自动化采集，设置多城市/关键词、黑名单与规则过滤，按命中技能与薪资匹配度自动粗评分数。
+</details>
 
-<img src="./image/Job Board.png" alt="BossFlow 岗位库列表" width="100%" />
+<details>
+<summary>查看 22 家预设企业</summary>
 
-#### 💡 BOSS 求职记录同步
-支持一键同步个人 Boss 直聘账号的真实沟通与求职记录（沟通中、已投递、已关闭、收藏），自动比对当前求职目标匹配度，方便统一管理历史求职脉络。
+| 分类 | 企业 |
+| --- | --- |
+| 互联网与 AI（12 家） | 腾讯、字节跳动、阿里巴巴、蚂蚁集团、百度、美团、京东、小红书、快手、网易、米哈游、拼多多 |
+| 智能硬件与终端（7 家） | 安克创新、小米、联想、华为、大疆创新、OPPO、vivo |
+| 智能汽车与机器人（3 家） | 比亚迪、蔚来、理想汽车 |
 
-<img src="./image/BossRecord.png" alt="BossFlow BOSS 求职记录同步" width="100%" />
+支持添加自定义招聘官网。网站改版、访问条件与筛选规则可能影响结果，岗位状态以原站为准。
 
-### 2. 候选岗位与履历证据链核对
-自动比对 JD 要求与个人真实经历，区分“已有证据”、“待确认”与“技能缺口”，避免 AI 瞎编经历。
+</details>
 
-<img src="./image/candidate.png" alt="BossFlow 候选岗位档案" width="100%" />
+### 2. 先筛岗位，再决定哪些值得精评
 
-### 3. 多格式个人简历导入与维护
-支持 **Markdown、文本 (TXT) 及 PDF** 等多种格式的基础简历快速导入与自动解析，便于集中维护核心履历线索。
+- **BOSS 直聘**　按城市和关键词采集，也能同步已有的沟通、投递、收藏记录。
+- **企业官网**　查看巡检收录的职位。准备申请时，回到原站核对并提交。
+- **手动添加**　内推群里看到的职位也能放进列表。
 
-<img src="./image/Resume.png" alt="BossFlow 个人简历维护与多格式导入" width="100%" />
+![岗位列表里对比工作地点、经验、薪资和来源](media/jobs.png)
 
-### 4. 优化建议自主勾选与定制简历输出
-所有 LLM 优化建议均支持**自主勾选与人工确认**；未确认项仅作为补充参考，只有经你确认的事实才会写入简历，生成针对目标岗位的定制 Markdown 简历。
+<details>
+<summary>查看岗位详情和今日求职任务清单</summary>
 
-<img src="./image/Customized Resume.png" alt="BossFlow 简历材料与定制简历输出" width="100%" />
+点开一条职位，可以核验岗位或加入候选。勾选「加入后自动精评」会调用已配置的模型。
 
-### 5. 材料定制与能力档案库
-基于能力覆盖度生成匹配报告与能力面板，直观展现个人各项技能覆盖的目标岗位数量与硬性要求占比。
+![岗位详情侧栏中的核验、加入候选与自动精评选项](media/jd.png)
 
-<img src="./image/power.png" alt="BossFlow 能力档案" width="100%" />
+回到总览，查看今天的下一步。示例中有 16 个岗位，5 个已在候选列表。
 
-### 6. 针对性面试准备与 STAR 故事库
-按岗位考察能力点自动生成面试准备文档，将真实项目经历整理为可复用的 STAR 面试故事库。
+![今日求职任务清单和工作区](media/overview.png)
 
-<img src="./image/Interview.png" alt="BossFlow 面试准备文档" width="100%" />
+</details>
 
-### 7. 原生 MCP 服务支持与 Agent 联动
-内置 Streamable HTTP & stdio 桥接 MCP Server，支持 Claude Code, Trae 等工具直接调用岗位、简历与技能面板。
+### 3. 核对岗位要求，把「没写」和「没做过」分开
 
-<img src="./image/mcp.png" alt="BossFlow MCP 界面" width="100%" />
+换一个例子。这个具身智能 Agent 应用开发岗有 9 项要求，简历里只找到了 1 项的依据。剩下 8 项，有多少是做过却没写进简历的？
 
----
+对照岗位原文和个人经历，逐条确认。匹配分只帮助排序，不能预测录用结果。
 
-## 📐 架构设计与工作流
+> 以下候选、能力、简历和面试截图来自早期版本的另一组脱敏示例。
 
-```mermaid
-flowchart TD
-    A["岗位采集 Boss Crawler"] -->|"写入 SQLite"| B["岗位库 Projects DB"]
-    B -->|"规则/黑名单过滤"| C["候选岗位 Pipeline"]
-    C -->|"JD 要求拆解"| D{"证据覆盖度核对 Evidence Check"}
-    
-    E["个人基础简历 cv.md"] --> D
-    F["个人故事库 Story Bank"] --> D
-    
-    D -->|"仅使用用户确认的事实"| G["材料生成 Engine"]
-    G --> H["定制简历 Custom CV"]
-    G --> I["沟通话术 Draft"]
-    G --> J["面试准备 STAR"]
-    
-    K["外部 Agent (Claude Code / Trae)"] -->|"MCP Protocol"| B
-    K -->|"MCP Protocol"| C
-```
+![候选岗位档案显示已覆盖与待核对的要求](media/candidate.png)
 
+### 4. 一段经历，可以证明几项能力？
 
----
+假设你为客服知识库写过问答接口。对照三份 JD，你可以这样判断。
 
-## 🚀 快速开始
+| 岗位要求 | 拿什么证明 | 下一步 |
+| --- | --- | --- |
+| 用 Python 开发 API | 负责 FastAPI 接口和参数校验 | 把具体分工写进项目经历 |
+| 处理上游服务超时 | 在同一个项目中实现过超时降级 | 准备好讲清触发条件和备选方案 |
+| 独立微调大模型 | 项目里只调用过现成模型 | 确认缺口，保留原有经历的边界 |
 
-> [!TIP]
-> 💻 **Windows 用户快速体验**：如无需开发源码，可以直接前往 [Releases 页面](https://github.com/chenyu152/BossFlow/releases) 下载最新的 Windows 桌面安装包 (`.exe`) 一键开箱使用！
+同一求职方向中，归为同一能力的要求可以复用确认过的项目依据。打开「能力档案」，查看这项能力涉及多少岗位、多少条硬性要求，再决定先补什么。切换求职方向时，简历、岗位和面试案例分开管理。
 
-### 环境要求 (源码运行)
-- **Python**: `3.10+`
-- **Node.js**: `18+`
-- **Chrome 浏览器**（用于岗位采集和登录 Cookie）
+![能力档案按技能汇总涉及的岗位和可用依据](media/skills.png)
 
-### 1. 克隆项目与安装依赖
+### 5. 简历逐条选，面试跟着岗位练
+
+导入 Markdown、TXT 或 PDF 简历。逐条审核修改建议，再生成目标岗位的 Markdown 简历。也可以准备沟通话术，向选中的招聘方批量打招呼并跟踪沟通状态。发送前，请核对对象和内容。
+
+面试前，查看岗位可能考察的能力，进行模拟面试、回答追问、查看复盘。可把值得复用的回答整理成 STAR 面试案例。
+
+<details>
+<summary>查看简历建议与定制简历</summary>
+
+![左侧逐条选择建议，右侧预览定制简历](media/resume.png)
+
+</details>
+
+<details>
+<summary>查看岗位面试准备文档</summary>
+
+![根据目标岗位整理能力考点与面试准备依据](media/interview.png)
+
+</details>
+
+<a id="start"></a>
+
+## 第一次使用
+
+1. **新建方向。** 安装后选择求职方向和目标城市。例如「AI 应用开发」和「深圳」。
+2. **先试一个岗位。** 在「发现岗位 → 岗位列表 → 手动添加」填写公司、职位和 JD。此步骤无需先登录 BOSS。若岗位被过滤，检查当前方向的关键词、排除词和薪资条件。
+3. **选择是否使用 AI。** 只想整理岗位，可在加入候选前取消勾选「加入后自动精评」。需要精评时，在「个人简历」补充经历，在「系统设置」配置模型，再进入「候选岗位」运行 LLM 精评。
+4. **核对并准备。** 核实待确认的要求，打开「个人简历 → 定制简历生成」审核建议。准备面试时，进入「面试准备 → 模拟面试」。
+
+<details>
+<summary>没有现成材料？复制这份虚构样例</summary>
+
+**示例科技 · AI 应用开发工程师 · 深圳 · 25–35K**
+
+> 负责客服知识库问答服务，要求有 Python 和 FastAPI 接口开发经验，能处理上游请求超时。有大模型微调经验者优先。
+
+**个人经历**
+
+> 我用 Python 和 FastAPI 开发问答接口，负责参数校验和流式返回。上游模型超时后，接口返回相关帮助文档并保留请求编号。模型由外部服务提供。
+
+**检查结果**　能否找到接口开发和超时处理的依据？微调经验是否仍需核对？不同模型的结果可能不同，请以自己的真实分工为准。
+
+</details>
+
+## 操作与数据边界
+
+| 使用场景 | 需要了解的事 |
+| --- | --- |
+| 本地工作区 | 岗位、简历和项目依据默认保存在本机。请保管好工作目录和登录状态。 |
+| AI 精评和材料生成 | 需要配置模型。使用远程服务时，相关简历、JD、面试回答等可能发送到该服务并产生费用。请复核生成内容。 |
+| BOSS 直聘相关操作 | 需要 Chrome 和相应登录状态。使用前请了解平台规则，自动化可能触发验证或账号限制。建议先熟悉只读功能。 |
+| 企业官网 | 定时巡检需要应用保持运行。官网申请会跳转原站，请在原站完成核对与提交。 |
+
+<a id="agent"></a>
+
+## 用 Codex、Claude Code 或 Trae 查岗位
+
+打开「系统设置 → MCP」，按客户端说明复制配置。支持 Streamable HTTP 和 stdio 桥接。先试一个只读任务。
+
+> 只读取我指定方向的候选岗位和能力档案。列出反复出现的三项硬性要求、涉及哪些岗位、哪些项目可以证明，以及一个我还需要回答的问题。材料不足就标明缺什么。不要发起采集、修改记录、打招呼或投递。
+
+仓库附带 [岗位筛选](https://github.com/chenyu152/BossFlow/tree/main/.agents/skills/triage-new-jobs)、[投递准备](https://github.com/chenyu152/BossFlow/tree/main/.agents/skills/prepare-application)、[整理面试案例](https://github.com/chenyu152/BossFlow/tree/main/.agents/skills/import-story-bank) 三组 Skills。详细配置见 [MCP 与 Skills 说明](https://github.com/chenyu152/BossFlow/blob/main/BOSSFLOW_MCP_SKILLS_SPEC.md)。连接外部客户端前请检查权限和数据处理设置。
+
+<a id="dev"></a>
+
+## 从源码启动
+
+<details>
+<summary>Web 工作台、Windows 桌面联调与打包</summary>
+
+准备 Python 3.10+、Node.js 18+ 和 npm。推荐使用独立 Python 环境。
 
 ```bash
-# 克隆仓库
 git clone https://github.com/chenyu152/BossFlow.git
 cd BossFlow
-
-# 后端依赖
-pip install -r requirements.txt
-
-# 前端依赖
+python -m pip install -r requirements.txt
 cd bossspider-web
 npm ci
 cd ..
 ```
 
-### 2. 启动服务
+在仓库根目录分别打开两个终端。
 
 ```bash
-# 终端 1：后端 (FastAPI)
 python -m uvicorn backend.app:app --reload --port 8000
+```
 
-# 终端 2：前端 (Vite)
+```bash
 cd bossspider-web
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-打开浏览器访问：
-- Web 工作台: **`http://127.0.0.1:5173/`**
-- API 文档: **`http://127.0.0.1:8000/docs`**
+打开 [工作台](http://127.0.0.1:5173/) 或 [API 文档](http://127.0.0.1:8000/docs)。
 
-### 3. Windows 桌面版 (Electron + Python sidecar)
-
-前端与后端开发服务已启动后，另开终端联调桌面窗口：
+前后端启动后，如需桌面联调，在根目录打开第三个终端。
 
 ```bash
 cd desktop
@@ -153,44 +191,16 @@ npm ci
 npm run dev
 ```
 
-构建 Windows 发布安装包 (`release/installer/`)：
+在 `desktop` 下运行 `npm run dist:win` 构建 Windows 安装包，输出到 `release/installer/`。
 
-```bash
-cd desktop
-npm run dist:win
-```
+</details>
 
----
+## 参与改进
 
-## 🔒 设计边界与隐私承诺
+最有帮助的反馈是一个可以复现的例子。可以[提交 Issue](https://github.com/chenyu152/BossFlow/issues)，注明系统、版本、操作步骤、预期结果和脱敏后的实际结果。官网适配问题请附公开招聘入口，能力判断问题请用两句虚构 JD 举例。
 
-1. **绝对本地化 (Local-First)**：所有数据（包含岗位库、基础简历、证据、Cookie）均存放在本机 `projects/` 目录下；不会把简历或证据上传到本项目自己的服务端。
-2. **用户在回路 (Human-in-the-Loop)**：LLM 生成的入库规则、评分词库、简历建议、定制简历和故事都需要用户查看、编辑或确认。
-3. **真实性第一 (Strict Grounding)**：没有来自简历、用户输入或用户确认事实的内容，不应进入简历或面试材料。
-4. **求职方向间完全隔离**：切换求职方向时，不共享基础简历、证据、故事、岗位库或生成材料。
+如果 BossFlow 帮你发现了一个值得投的岗位，欢迎点个 **Star**，方便下次回来。
 
----
+## 许可
 
-## 🧩 本地 MCP (Model Context Protocol) 联动
-
-桌面版打开“系统设置 → MCP”，可查看 Server 的实时状态、工具和资源数量，直接按说明复制对应配置。
-
-仓库内置 3 套可复用 Skills (位于 `.agents/skills/`)：
-- 🎯 `triage-new-jobs`：评估新采集的岗位，对比求职目标并加入候选管线
-- 📝 `prepare-application`：评估候选角色，核对证据覆盖并准备简历修改建议
-- 📚 `import-story-bank`：从代码库或工作日志中提取证据确凿的 STAR 面试故事
-
-详细规格与安全边界请参见 [MCP 与 Skills v1 规格](BOSSFLOW_MCP_SKILLS_SPEC.md)。
-
----
-
-## 🤝 贡献与反馈
-
-欢迎提交 Issue 或 Pull Request！
-- 🐛 提交 Bug / 建议: [GitHub Issues](https://github.com/chenyu152/BossFlow/issues)
-
----
-
-## 📜 开源协议
-
-本项目采用 [MIT License](LICENSE) 协议开源。
+本项目采用 MIT 许可。
